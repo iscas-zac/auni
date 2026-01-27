@@ -1,0 +1,11 @@
+[workspace]
+channels = ["conda-forge"]
+name = "auni_pixi"
+platforms = ["linux-64"]
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+openjdk = ">=25.0.1,<26"
+rust = ">=1.92.0,<1.93"
