@@ -1,0 +1,10 @@
+{
+  "terminal.integrated.defaultProfile.linux": "pixi",
+  "terminal.integrated.profiles.linux": {
+    "pixi": {
+      "path": "pixi",
+      "args": ["shell"]
+    }
+  },
+  "terminal.integrated.shellIntegration.enabled": true
+}

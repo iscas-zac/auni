@@ -7,12 +7,12 @@ import com.google.gson.JsonParser;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 
-public class LspClient {
+public class AunicClient {
     private BufferedReader reader;
     private BufferedWriter writer;
     private Gson gson;
 
-    public LspClient(InputStream inputStream, OutputStream outputStream) {
+    public AunicClient(InputStream inputStream, OutputStream outputStream) {
         this.gson = new Gson();
         this.reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
         this.writer = new BufferedWriter(new OutputStreamWriter(outputStream, StandardCharsets.UTF_8));

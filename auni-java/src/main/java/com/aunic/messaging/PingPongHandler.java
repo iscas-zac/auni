@@ -4,10 +4,10 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 
 public class PingPongHandler {
-    private LspClient client;
+    private AunicClient client;
     private Gson gson;
 
-    public PingPongHandler(LspClient client) {
+    public PingPongHandler(AunicClient client) {
         this.client = client;
         this.gson = new Gson();
     }

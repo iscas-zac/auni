@@ -9,7 +9,7 @@ public class PingPongExample {
         System.out.println("启动Java客户端，连接到aunic服务器...");
         
         Process serverProcess = null;
-        LspClient client = null;
+        AunicClient client = null;
         
         try {
             // 创建服务器进程
@@ -17,8 +17,8 @@ public class PingPongExample {
             pb.redirectErrorStream(false);
             serverProcess = pb.start();
             
-            // 创建LSP客户端，传递输入输出流
-            client = new LspClient(serverProcess.getInputStream(), serverProcess.getOutputStream());
+            // 创建Aunic客户端，传递输入输出流
+            client = new AunicClient(serverProcess.getInputStream(), serverProcess.getOutputStream());
             PingPongHandler handler = new PingPongHandler(client);
             
             System.out.println("客户端已连接，开始pingpong测试...");

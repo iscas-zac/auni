@@ -1,0 +1,47 @@
+{
+  "name": "aunic-vscode-extension",
+  "displayName": "Aunic VSCode Extension",
+  "description": "VSCode extension for Aunic LSP server",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "*"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "aunic.testCommand",
+        "title": "Aunic: Test Command"
+      },
+      {
+        "command": "aunic.getEditPosition",
+        "title": "Aunic: Get Edit Position"
+      },
+      {
+        "command": "aunic.detectServer",
+        "title": "Aunic: Detect Server"
+      },
+      {
+        "command": "aunic.testConnection",
+        "title": "Aunic: Test Connection"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "devDependencies": {
+    "@types/node": "^25.3.5",
+    "@types/vscode": "^1.109.0",
+    "typescript": "^5.9.3"
+  }
+}
