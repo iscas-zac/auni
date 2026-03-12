@@ -2,8 +2,14 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "type": "npm",
-      "script": "compile",
+      "type": "shell",
+      "command": "pixi",
+      "args": [
+        "run",
+        "npm",
+        "run",
+        "compile"
+      ],
       "problemMatcher": [
         "$tsc"
       ],
