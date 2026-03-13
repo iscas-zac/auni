@@ -24,7 +24,7 @@ impl AunicLogger {
         // 确保日志目录存在
         let log_dir = Path::new("./logs");
         if !log_dir.exists() {
-            if let Err(e) = std::fs::create_dir_all(log_dir) {
+            if let Err(_e) = std::fs::create_dir_all(log_dir) {
                 // 这里不能使用log!宏，因为日志系统还未初始化
                 // 只能在日志文件创建失败时使用标准错误
                 // 但为了保持LSP协议的纯净，我们暂时忽略这些错误

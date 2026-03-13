@@ -3,5 +3,9 @@
 !.pixi/config.toml
 
 aunic/target/*
-
 vscode/node_modules
+auni-java/target/*
+
+auni-java/logs/*
+aunic/logs/*
+logs/*

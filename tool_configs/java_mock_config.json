@@ -1,0 +1,22 @@
+{
+  "tool_name": "java-mock",
+  "tool_version": "1.0.0",
+  "description": "Java mock analysis tool",
+  "language": "java",
+  "executable": "java",
+  "args": [
+    "-cp",
+    "auni-java/target/classes:auni-java/target/lib/*",
+    "com.aunic.tools.PingPongTool"
+  ],
+  "working_directory": ".",
+  "timeout": 30,
+  "memory_limit": 512,
+  "cpu_limit": 1,
+  "dependencies": [
+    "gson"
+  ],
+  "capabilities": [
+    "pingpong"
+  ]
+}

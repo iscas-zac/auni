@@ -1,3 +1,6 @@
 /home/zhangchi/auni/auni_pixi/auni-java/src/main/java/com/aunic/messaging/AunicClient.java
+/home/zhangchi/auni/auni_pixi/auni-java/target/generated-sources/protobuf/java/aunic/Aunic.java
 /home/zhangchi/auni/auni_pixi/auni-java/src/main/java/com/aunic/messaging/PingPongExample.java
+/home/zhangchi/auni/auni_pixi/auni-java/src/main/java/com/aunic/tools/PingPongTool.java
 /home/zhangchi/auni/auni_pixi/auni-java/src/main/java/com/aunic/messaging/PingPongHandler.java
+/home/zhangchi/auni/auni_pixi/auni-java/target/generated-sources/protobuf/grpc-java/aunic/AnalysisServiceGrpc.java
