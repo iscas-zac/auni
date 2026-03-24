@@ -9,3 +9,5 @@ auni-java/target/*
 auni-java/logs/*
 aunic/logs/*
 logs/*
+
+aunic/src/pb/*

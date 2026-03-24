@@ -1,0 +1,29 @@
+[tools.tool_a]
+name = "tool_a"
+version = "1.0.0"
+executable = "python"
+args = ["-u", "examples/yieldtool/tool_a.py"]
+working_directory = "."
+stop_method = "graceful"
+port_string = "--port={}"
+
+[tools.tool_a.interactions.compute]
+description = "Compute a value with optional context from previous step"
+send = "compute"
+expect = { type = "string" }
+params = ["context"]
+
+[tools.tool_b]
+name = "tool_b"
+version = "1.0.0"
+executable = "python"
+args = ["-u", "examples/yieldtool/tool_b.py"]
+working_directory = "."
+stop_method = "graceful"
+port_string = "--port={}"
+
+[tools.tool_b.interactions.process]
+description = "Process value from tool_a"
+send = "process"
+expect = { type = "string" }
+params = ["input_value"]

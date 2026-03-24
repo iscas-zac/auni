@@ -9,13 +9,16 @@ lsp-types = "0.94"
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 tokio = { version = "1", features = ["full"] }
+tokio-stream = "0.1"
 log = "0.4"
 env_logger = "0.11"
 chrono = "0.4"
+toml = "0.8"
 # gRPC dependencies
 tonic = "0.12"
 prost = "0.13"
 prost-types = "0.13"
+dashmap = "6.1.0"
 
 [build-dependencies]
 tonic-build = "0.12"

@@ -1,30 +1,38 @@
-mod logger;
-mod lsp_server;
-mod grpc_server;
-
-use logger::{init_logger, AunicLogger};
+use aunic::{init_logger, GrpcServer, Orchestrator, WorkerManager};
 use std::thread;
-use tokio::runtime::Runtime;
+use tokio::sync::mpsc;
+
+mod lsp_server;
 
 fn main() {
-    // 初始化日志系统
     init_logger();
-    let _logger = AunicLogger::new();
     
-    log::info!(target: "aunic::server", "Aunic Server starting...");
+    let worker_manager = WorkerManager::new(50052);
     
-    // 启动gRPC服务器线程
-    let _grpc_thread = thread::spawn(|| {
-        let rt = Runtime::new().unwrap();
-        rt.block_on(grpc_server::run_grpc_server());
+    let (event_tx, event_rx) = mpsc::channel(32);
+    let orchestrator = Orchestrator::new(worker_manager, event_rx);
+    
+    let grpc_server = GrpcServer::new(50052, event_tx);
+    
+    let _orchestrator_thread = thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            orchestrator.run().await;
+        });
     });
     
-    // 运行LSP服务器（使用stdio）
+    let _grpc_thread = thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            if let Err(e) = grpc_server.serve().await {
+                log::error!(target: "aunic::grpc", "gRPC server error: {}", e);
+            }
+        });
+    });
+    
+    log::info!(target: "aunic::server", "Aunic Server started on 127.0.0.1:50052");
+    
     lsp_server::run_stdio_server();
     
-    // 当LSP服务器退出时，等待gRPC服务器线程结束
-    // 这里应该添加关闭其他分析工具的逻辑
-    log::info!(target: "aunic::server", "Shutting down gRPC server");
-    // 注意：实际实现中需要优雅地关闭gRPC服务器
-    // 这里暂时不做处理，因为gRPC服务器逻辑还未实现
+    log::info!(target: "aunic::server", "Shutting down");
 }

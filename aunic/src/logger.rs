@@ -82,6 +82,9 @@ impl Log for AunicLogger {
         if self.enabled(record.metadata()) {
             let log_message = self.format_log(record);
             
+            // 输出到控制台
+            print!("{}", log_message);
+            
             // 写入日志文件
             if let Ok(mut file) = self.log_file.lock() {
                 if let Some(f) = file.as_mut() {
@@ -128,43 +131,52 @@ pub fn init_logger() -> &'static AunicLogger {
 }
 
 #[macro_export]
-macro_rules! log_connection {
-    ($addr:expr) => {
-        log::info!(target: "aunic::connection", "New connection from: {}", $addr);
+macro_rules! log_event {
+    (info, $target:expr, $($arg:tt)*) => {
+        log::info!(target: $target, $($arg)*)
+    };
+    (debug, $target:expr, $($arg:tt)*) => {
+        log::debug!(target: $target, $($arg)*)
+    };
+    (warn, $target:expr, $($arg:tt)*) => {
+        log::warn!(target: $target, $($arg)*)
+    };
+    (error, $target:expr, $($arg:tt)*) => {
+        log::error!(target: $target, $($arg)*)
     };
 }
 
 #[macro_export]
-macro_rules! log_disconnection {
-    ($addr:expr) => {
-        log::info!(target: "aunic::connection", "Client disconnected: {}", $addr);
+macro_rules! log_tool_start {
+    ($tool_name:expr) => {
+        log::info!(target: "aunic::tool", "Starting tool: {}", $tool_name);
     };
 }
 
 #[macro_export]
-macro_rules! log_message_received {
-    ($method:expr, $content:expr) => {
-        log::debug!(target: "aunic::message", "Received message - Method: {}, Content: {}", $method, $content);
+macro_rules! log_tool_stop {
+    ($tool_name:expr) => {
+        log::info!(target: "aunic::tool", "Stopping tool: {}", $tool_name);
     };
 }
 
 #[macro_export]
-macro_rules! log_message_sent {
-    ($content:expr) => {
-        log::debug!(target: "aunic::message", "Sent message: {}", $content);
+macro_rules! log_tool_ready {
+    ($tool_name:expr, $pid:expr) => {
+        log::info!(target: "aunic::tool", "Tool {} ready with PID: {}", $tool_name, $pid);
     };
 }
 
 #[macro_export]
-macro_rules! log_server_start {
-    ($port:expr) => {
-        log::info!(target: "aunic::server", "Aunic TCP server started on port: {}", $port);
+macro_rules! log_request {
+    ($tool_name:expr, $request:expr) => {
+        log::debug!(target: "aunic::tool", "Sending request to {}: {}", $tool_name, $request);
     };
 }
 
 #[macro_export]
-macro_rules! log_error {
-    ($msg:expr, $err:expr) => {
-        log::error!(target: "aunic::error", "{}: {}", $msg, $err);
+macro_rules! log_response {
+    ($tool_name:expr, $response:expr) => {
+        log::debug!(target: "aunic::tool", "Received response from {}: {}", $tool_name, $response);
     };
 }

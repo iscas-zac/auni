@@ -1,0 +1,46 @@
+use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_logger};
+
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{sleep, Duration};
+
+#[tokio::main]
+async fn main() {
+    init_logger();
+    
+    println!("Testing Scheduler with pingpong tool...");
+    
+    let worker_manager = WorkerManager::from_config(50051, "examples/pingpongtool.toml")
+        .expect("Failed to load config");
+    
+    let (event_tx, event_rx) = mpsc::channel(32);
+    let orchestrator = Orchestrator::new(worker_manager, event_rx);
+    
+    let grpc_server = GrpcServer::new(50051, event_tx.clone());
+
+    tokio::spawn(async move {
+        orchestrator.run().await;
+    });
+    tokio::spawn(async move {
+        grpc_server.serve().await
+    });
+
+    println!("Waiting for server to start...");
+    sleep(Duration::from_millis(500)).await;
+
+    let (reply_tx, reply_rx) = oneshot::channel();
+
+    println!("Submitting ping task...");
+    event_tx.send(OrchestrationEvent::SubmitTask {
+        worker_id: "pingpongtool".to_string(),
+        trace_id: "test-trace-1".to_string(),
+        interaction: "ping".to_string(),
+        params: vec![],
+        reply_to: reply_tx,
+    }).await.unwrap();
+
+    println!("Waiting for response...");
+    match reply_rx.await {
+        Ok(result) => println!("Ping result: {:?}", result),
+        Err(e) => println!("Error receiving result: {:?}", e),
+    }
+}

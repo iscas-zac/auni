@@ -1,0 +1,19 @@
+[tools.pingpongtool]
+name = "pingpongtool"
+version = "1.0.0"
+executable = "java"
+args = ["-cp", "/home/zhangchi/auni/auni_pixi/auni-java/target/aunic-java-0.1.0.jar:/home/zhangchi/auni/auni_pixi/auni-java/target/lib/*", "com.aunic.grpc.PingPongWorker"]
+working_directory = "."
+stop_method = "graceful"
+port_string = "--port={}"
+
+[tools.pingpongtool.interactions.ping]
+description = "Send ping request and receive pong response"
+send = "ping"
+expect = { type = "string" }
+
+[tools.pingpongtool.interactions.echo]
+description = "Echo a message back"
+send = "echo"
+expect = { type = "string" }
+params = ["message"]

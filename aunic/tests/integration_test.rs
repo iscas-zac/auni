@@ -1,108 +1,200 @@
-use std::process::{Command, Stdio};
-use std::io::{BufReader, BufRead, Write};
-use std::time::Duration;
-use std::thread;
+use std::io::{Write, BufRead};
 
 #[tokio::test]
-async fn test_java_pingpong_tool() {
-    // 首先使用Maven复制所有依赖到lib目录
-    let mut copy_deps = Command::new("pixi")
-        .args(["run", "mvn", "-f", "../auni-java/pom.xml", "dependency:copy-dependencies", "-DoutputDirectory=../auni-java/target/lib"])
+async fn test_pingpong_tool() {
+    // 硬编码pingpongtool的路径和打开方式
+    println!("Starting Java tool directly...");
+    let mut child = std::process::Command::new("java")
+        .args([
+            "-cp", 
+            "../auni-java/target/aunic-java-0.1.0.jar:../auni-java/target/lib/*", 
+            "com.aunic.client.PingPongClient"
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .current_dir(".")
         .spawn()
-        .expect("Failed to copy dependencies");
+        .expect("Failed to start Java tool");
     
-    let copy_status = copy_deps.wait().expect("Failed to wait for dependency copy");
-    assert!(copy_status.success(), "Failed to copy dependencies");
-
-    // 构建classpath，包含classes目录和所有依赖
-    let classpath = "../auni-java/target/classes:../auni-java/target/lib/*";
-
-    // 启动Java PingPongTool
-    let mut child = Command::new("java")
-        .args(["-cp", classpath, "com.aunic.tools.PingPongTool"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Failed to start Java PingPongTool");
-
-    // 等待工具启动
-    thread::sleep(Duration::from_secs(1));
-
-    // 获取标准输入、输出和错误
+    println!("Java tool started with PID: {}", child.id());
+    
+    // 获取标准输入和输出
     let mut stdin = child.stdin.take().expect("Failed to get stdin");
     let stdout = child.stdout.take().expect("Failed to get stdout");
-    let stderr = child.stderr.take().expect("Failed to get stderr");
+    let mut reader = std::io::BufReader::new(stdout);
     
-    // 启动线程读取标准输出
-    let stdout_thread = thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        let mut lines = Vec::new();
-        let mut line = String::new();
-        while reader.read_line(&mut line).unwrap() > 0 {
-            lines.push(line.clone());
-            line.clear();
+    // 读取工具的启动输出
+    let mut buffer = String::new();
+    loop {
+        match reader.read_line(&mut buffer) {
+            Ok(n) if n > 0 => {
+                let line = buffer.trim().to_string();
+                println!("Tool output: {}", line);
+                if line.contains("PingPongClient started, waiting for input...") {
+                    break;
+                }
+                buffer.clear();
+            },
+            Ok(_) => break,
+            Err(e) => {
+                println!("Error reading output: {}", e);
+                break;
+            }
         }
-        lines
-    });
-
-    // 启动线程读取标准错误
-    let stderr_thread = thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut lines = Vec::new();
-        let mut line = String::new();
-        while reader.read_line(&mut line).unwrap() > 0 {
-            lines.push(line.clone());
-            line.clear();
+    }
+    
+    // 发送ping消息
+    println!("Sending ping message...");
+    writeln!(stdin, "ping").expect("Failed to write to stdin");
+    stdin.flush().expect("Failed to flush stdin");
+    println!("Ping message sent");
+    
+    // 读取响应
+    println!("Waiting for response...");
+    let mut response = String::new();
+    let mut found_pong = false;
+    for _ in 0..5 {
+        match reader.read_line(&mut response) {
+            Ok(n) if n > 0 => {
+                let line = response.trim().to_string();
+                println!("Tool response: {}", line);
+                if line.contains("[AUNIC] pong") {
+                    println!("Successfully received pong response with identifier");
+                    found_pong = true;
+                    break;
+                }
+                response.clear();
+            },
+            Ok(_) => {
+                println!("No more input");
+                break;
+            },
+            Err(e) => {
+                println!("Error reading response: {}", e);
+                break;
+            }
         }
-        lines
-    });
-
-    // 发送ping请求
-    println!("Sending ping request...");
-    let ping_request = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
-    match writeln!(stdin, "{}", ping_request) {
-        Ok(_) => println!("Successfully wrote ping request"),
-        Err(e) => panic!("Failed to write to stdin: {}", e),
     }
-    match stdin.flush() {
-        Ok(_) => println!("Successfully flushed stdin"),
-        Err(e) => panic!("Failed to flush stdin: {}", e),
+    
+    // 验证是否收到了带有标识符的pong响应
+    assert!(found_pong, "Should receive pong response with identifier");
+    
+    // 发送exit消息
+    println!("Sending exit message...");
+    writeln!(stdin, "exit").expect("Failed to write to stdin");
+    stdin.flush().expect("Failed to flush stdin");
+    
+    // 等待工具退出
+    println!("Waiting for tool to exit...");
+    match child.wait() {
+        Ok(status) => {
+            println!("Tool exited with status: {}", status);
+            // 第一个断言：验证工具成功启动和退出
+            assert!(status.success(), "Tool should exit successfully");
+        },
+        Err(e) => {
+            println!("Error waiting for tool: {}", e);
+            panic!("Failed to wait for tool: {}", e);
+        }
     }
+    
+    println!("Test completed");
+}
 
-    // 等待响应
-    thread::sleep(Duration::from_secs(1));
-
-    // 发送stop请求
-    println!("Sending stop request...");
-    let stop_request = r#"{"jsonrpc":"2.0","id":2,"method":"stop"}"#;
-    match writeln!(stdin, "{}", stop_request) {
-        Ok(_) => println!("Successfully wrote stop request"),
-        Err(e) => panic!("Failed to write to stdin: {}", e),
+#[tokio::test]
+async fn test_tool_direct_communication() {
+    // 直接测试与Java工具的通信
+    println!("Testing direct tool communication...");
+    
+    // 启动Java工具
+    let mut child = std::process::Command::new("java")
+        .args([
+            "-cp", 
+            "../auni-java/target/aunic-java-0.1.0.jar:../auni-java/target/lib/*", 
+            "com.aunic.client.PingPongClient"
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .current_dir(".")
+        .spawn()
+        .expect("Failed to start Java tool");
+    
+    println!("Java tool started with PID: {}", child.id());
+    
+    // 获取标准输入和输出
+    let mut stdin = child.stdin.take().expect("Failed to get stdin");
+    let stdout = child.stdout.take().expect("Failed to get stdout");
+    let mut reader = std::io::BufReader::new(stdout);
+    
+    // 读取工具的启动输出
+    let mut buffer = String::new();
+    loop {
+        match reader.read_line(&mut buffer) {
+            Ok(n) if n > 0 => {
+                let line = buffer.trim().to_string();
+                println!("Tool output: {}", line);
+                if line.contains("PingPongClient started, waiting for input...") {
+                    break;
+                }
+                buffer.clear();
+            },
+            Ok(_) => break,
+            Err(e) => {
+                println!("Error reading output: {}", e);
+                break;
+            }
+        }
     }
-    match stdin.flush() {
-        Ok(_) => println!("Successfully flushed stdin"),
-        Err(e) => panic!("Failed to flush stdin: {}", e),
+    
+    // 发送ping消息
+    println!("Sending ping message...");
+    writeln!(stdin, "ping").expect("Failed to write to stdin");
+    stdin.flush().expect("Failed to flush stdin");
+    println!("Ping message sent");
+    
+    // 读取响应
+    println!("Waiting for response...");
+    let mut response = String::new();
+    let mut found_pong = false;
+    for _ in 0..5 {
+        match reader.read_line(&mut response) {
+            Ok(n) if n > 0 => {
+                let line = response.trim().to_string();
+                println!("Tool response: {}", line);
+                if line.contains("[AUNIC] pong") {
+                    println!("Successfully received pong response with identifier");
+                    found_pong = true;
+                    break;
+                }
+                response.clear();
+            },
+            Ok(_) => {
+                println!("No more input");
+                break;
+            },
+            Err(e) => {
+                println!("Error reading response: {}", e);
+                break;
+            }
+        }
     }
-
-    // 等待进程退出
-    let status = child.wait().expect("Failed to wait for child process");
-    println!("Java PingPongTool exited with status: {}", status);
-
-    // 收集输出
-    let stdout_output = stdout_thread.join().expect("Failed to join stdout thread");
-    let stderr_output = stderr_thread.join().expect("Failed to join stderr thread");
-
-    // 打印输出
-    println!("STDOUT:");
-    for line in stdout_output {
-        print!("{}", line);
+    
+    // 验证是否收到了带有标识符的pong响应
+    assert!(found_pong, "Should receive pong response with identifier");
+    
+    // 发送exit消息
+    println!("Sending exit message...");
+    writeln!(stdin, "exit").expect("Failed to write to stdin");
+    stdin.flush().expect("Failed to flush stdin");
+    
+    // 等待工具退出
+    println!("Waiting for tool to exit...");
+    match child.wait() {
+        Ok(status) => println!("Tool exited with status: {}", status),
+        Err(e) => println!("Error waiting for tool: {}", e),
     }
-    println!("STDERR:");
-    for line in stderr_output {
-        print!("{}", line);
-    }
-
-    // 验证进程正常退出
-    assert!(status.success());
+    
+    println!("Direct communication test completed");
 }

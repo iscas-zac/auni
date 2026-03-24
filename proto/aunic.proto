@@ -2,99 +2,66 @@ syntax = "proto3";
 
 package aunic;
 
-// 分析服务
-service AnalysisService {
-  // 启动分析工具
-  rpc StartAnalysis(StartAnalysisRequest) returns (StartAnalysisResponse);
-  // 停止分析工具
-  rpc StopAnalysis(StopAnalysisRequest) returns (StopAnalysisResponse);
-  // 获取工具状态
-  rpc GetToolStatus(GetToolStatusRequest) returns (GetToolStatusResponse);
-  // 列出所有工具
-  rpc ListTools(ListToolsRequest) returns (ListToolsResponse);
-  // 执行分析
-  rpc RunAnalysis(RunAnalysisRequest) returns (RunAnalysisResponse);
+option java_multiple_files = true;
+option java_package = "com.aunic";
+
+// 分析编排服务
+service AnalysisOrchestrator {
+  // 连接工作节点，使用双向流式通信
+  rpc ConnectWorker(stream WorkerMessage) returns (stream OrchestrationMessage);
 }
 
-// 启动分析请求
-message StartAnalysisRequest {
-  string tool_name = 1;
-  string tool_version = 2;
-  map<string, string> config = 3;
-  string working_directory = 4;
+// 工作节点发送给编排器的消息
+message WorkerMessage {
+  string worker_id = 1;
+  oneof payload {
+    WorkerReady ready = 2;
+    TaskYield yield = 3;
+    TaskCompleted completed = 4;
+    WorkerLog log = 5;
+  }
 }
 
-// 启动分析响应
-message StartAnalysisResponse {
-  bool success = 1;
+// 编排器发送给工作节点的消息
+message OrchestrationMessage {
+  string trace_id = 1; // an id to sequence a single task
+
+  oneof payload {
+    StartTaskCommand start_task = 2;
+    ResumeTaskCommand resume_task = 3;
+    ShutdownCommand shutdown = 4;
+  }
+}
+
+message WorkerReady {
+  string engine_version = 1;
+  int32 max_concurrrent_tasks = 2;
+}
+
+message StartTaskCommand {
+  string function_signature = 1;
+  string project_path = 2;
+}
+
+message TaskYield {
+  string current_function = 1;
+  string yield_reason = 2;
+}
+
+message ResumeTaskCommand {
+  string target_function = 1;
+}
+
+message TaskCompleted {
+  string analyzed_function  =1;
+}
+
+message ShutdownCommand {
+  string reason = 1;
+}
+
+message WorkerLog {
+  enum LogLevel { INFO = 0; WARN = 1; ERROR = 2; }
+  LogLevel level = 1;
   string message = 2;
-  string tool_id = 3;
-  int32 pid = 4;
-  string start_time = 5;
-}
-
-// 停止分析请求
-message StopAnalysisRequest {
-  string tool_id = 1;
-  bool force = 2;
-}
-
-// 停止分析响应
-message StopAnalysisResponse {
-  bool success = 1;
-  string message = 2;
-  int32 exit_code = 3;
-}
-
-// 获取工具状态请求
-message GetToolStatusRequest {
-  string tool_id = 1;
-}
-
-// 获取工具状态响应
-message GetToolStatusResponse {
-  bool success = 1;
-  string message = 2;
-  ToolStatus status = 3;
-}
-
-// 列出工具请求
-message ListToolsRequest {
-  string filter = 1;
-}
-
-// 列出工具响应
-message ListToolsResponse {
-  bool success = 1;
-  string message = 2;
-  repeated ToolStatus tools = 3;
-}
-
-// 执行分析请求
-message RunAnalysisRequest {
-  string tool_id = 1;
-  string file_path = 2;
-  string analysis_type = 3;
-  map<string, string> parameters = 4;
-}
-
-// 执行分析响应
-message RunAnalysisResponse {
-  bool success = 1;
-  string message = 2;
-  string analysis_result = 3;
-  string execution_time = 4;
-}
-
-// 工具状态
-message ToolStatus {
-  string tool_id = 1;
-  string tool_name = 2;
-  string tool_version = 3;
-  string state = 4;
-  int32 pid = 5;
-  string start_time = 6;
-  string uptime = 7;
-  int32 memory_usage = 8;
-  double cpu_usage = 9;
 }

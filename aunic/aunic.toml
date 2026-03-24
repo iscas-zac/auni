@@ -1,0 +1,8 @@
+[tools.pingpongtool]
+name = "pingpongtool"
+version = "1.0.0"
+executable = "java"
+args = ["-cp", "../auni-java/target/aunic-java-0.1.0.jar:../auni-java/target/lib/*", "com.aunic.client.PingPongClient"]
+working_directory = "."
+stop_method = "graceful"
+other_config = { "ping_count" = "5" }

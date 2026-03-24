@@ -75,6 +75,10 @@ When you run the test command:
 Aunic test command executed!
 ```
 
+##
+
+现在aunic定位是orchestrator，重点是编排多个外部分析工具的分析流水线。目前以pingpongtool为假想中的分析工具。我希望输入一套关于该工具的启动方式、沟通策略、关闭方式等toml配置，自动解析出管理该工具的方式。例如，输入pingpongtool的位置、沟通策略（输入ping，期待返回pong），能自动编排出一套类似test_tool_direct_communication的逻辑并运行。
+
 ## License
 
 ISC
