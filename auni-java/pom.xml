@@ -105,7 +105,7 @@
                 <configuration>
                     <archive>
                         <manifest>
-                            <mainClass>com.aunic.grpc.PingPongWorker</mainClass>
+                            <mainClass>com.aunic.examples.PingPongWorker</mainClass>
                         </manifest>
                     </archive>
                 </configuration>

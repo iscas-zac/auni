@@ -1,7 +1,7 @@
 use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_logger};
 
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::{sleep, Duration};
+use tokio::time::{sleep, Duration, timeout};
 
 #[tokio::main]
 async fn main() {
@@ -39,8 +39,18 @@ async fn main() {
     }).await.unwrap();
 
     println!("Waiting for response...");
-    match reply_rx.await {
-        Ok(result) => println!("Ping result: {:?}", result),
-        Err(e) => println!("Error receiving result: {:?}", e),
+    
+    match timeout(Duration::from_secs(5), reply_rx).await {
+        Ok(Ok(result)) => println!("Ping result: {:?}", result),
+        Ok(Err(e)) => println!("Error receiving result: {:?}", e),
+        Err(_) => println!("Timeout waiting for result"),
     }
+
+    println!("Shutting down...");
+    
+    let _ = event_tx.send(OrchestrationEvent::Shutdown).await;
+    
+    sleep(Duration::from_millis(100)).await;
+    
+    println!("Done.");
 }

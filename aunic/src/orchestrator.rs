@@ -26,6 +26,7 @@ pub enum OrchestrationEvent {
         trace_id: String,
         target_function: String,
     },
+    Shutdown,
 }
 
 enum TaskState {
@@ -155,6 +156,10 @@ impl Orchestrator {
                 OrchestrationEvent::ResumeTask { worker_id, trace_id, target_function } => {
                     log::info!(target: "aunic::orchestrator", "[TASK:{}] [RESUME] Resuming task on worker {} -> {}", trace_id, worker_id, target_function);
                     self.handle_resume_task(&worker_id, &trace_id, &target_function).await;
+                }
+                OrchestrationEvent::Shutdown => {
+                    log::info!(target: "aunic::orchestrator", "[ORCHESTRATOR] Shutdown requested");
+                    break;
                 }
             }
         }

@@ -82,18 +82,10 @@ impl AnalysisOrchestrator for GrpcService {
                                     }).await;
                                 }
                                 Payload::Completed(completed) => {
-                                    let result = completed.analyzed_function;
-                                    let parts: Vec<&str> = result.rsplitn(2, ':').collect();
-                                    let (trace_id, result_str) = if parts.len() == 2 {
-                                        (parts[1].to_string(), parts[0].to_string())
-                                    } else {
-                                        (result.clone(), result.clone())
-                                    };
-                                    
                                     let _ = event_tx.send(OrchestrationEvent::TaskCompleted { 
                                         worker_id: worker_id.clone(), 
-                                        trace_id,
-                                        result: result_str,
+                                        trace_id: completed.trace_id,
+                                        result: completed.result,
                                     }).await;
                                 }
                                 Payload::Yield(yield_msg) => {

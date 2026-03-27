@@ -167,6 +167,7 @@ impl WorkerManager {
         command
             .args(&config.args)
             .arg(&port_arg)
+            .arg(format!("--worker-id={}", tool_name))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -175,8 +176,8 @@ impl WorkerManager {
             .map_err(|e| format!("Failed to spawn worker: {}", e))?;
         let worker_id = format!("worker-{}", child.id());
 
-        log::info!(target: "aunic::worker_manager", "[{}] Spawning worker '{}' with command: {} {:?} {}",
-            worker_id, tool_name, config.executable, config.args, port_arg_for_log);
+        log::info!(target: "aunic::worker_manager", "[{}] Spawning worker '{}' with command: {} {:?} {} --worker-id={}",
+            worker_id, tool_name, config.executable, config.args, port_arg_for_log, tool_name);
 
         let stdin = child.stdin.take();
 
