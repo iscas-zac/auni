@@ -83,9 +83,9 @@ impl AnalysisOrchestrator for GrpcService {
                                 }
                                 Payload::Completed(completed) => {
                                     let result = completed.analyzed_function;
-                                    let parts: Vec<&str> = result.splitn(2, ':').collect();
+                                    let parts: Vec<&str> = result.rsplitn(2, ':').collect();
                                     let (trace_id, result_str) = if parts.len() == 2 {
-                                        (parts[0].to_string(), parts[1].to_string())
+                                        (parts[1].to_string(), parts[0].to_string())
                                     } else {
                                         (result.clone(), result.clone())
                                     };

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::{Result, Write};
+use std::io::{BufReader, BufRead, Result, Write};
 use std::process::{Child, ChildStdin, Stdio};
 use std::path::Path;
 
@@ -114,15 +114,15 @@ impl WorkerManager {
         let mut content = String::new();
         file.read_to_string(&mut content)
             .map_err(|e| format!("Failed to read config file: {}", e))?;
-        
+
         let config: Config = toml::from_str(&content)
             .map_err(|e| format!("Failed to parse config file: {}", e))?;
-        
+
         for (tool_name, tool_config) in config.tools {
             log::info!(target: "aunic::worker_manager", "Loaded tool '{}' with {} interactions", tool_name, tool_config.interactions.len());
             self.tool_registry.insert(tool_name, tool_config);
         }
-        
+
         Ok(())
     }
 
@@ -154,7 +154,7 @@ impl WorkerManager {
         let config = self.tool_registry.get(tool_name)
             .cloned()
             .ok_or_else(|| format!("Tool '{}' not found in registry", tool_name))?;
-        
+
         self.spawn_worker(tool_name, &config)
     }
 
@@ -162,25 +162,75 @@ impl WorkerManager {
         let mut command = std::process::Command::new(&config.executable);
 
         let port_arg = config.port_string.replace("{}", &self.port.to_string());
-        
+        let port_arg_for_log = port_arg.clone();
+
         command
             .args(&config.args)
-            .arg(port_arg)
+            .arg(&port_arg)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        
+
         let mut child = command.spawn()
             .map_err(|e| format!("Failed to spawn worker: {}", e))?;
         let worker_id = format!("worker-{}", child.id());
-        
+
+        log::info!(target: "aunic::worker_manager", "[{}] Spawning worker '{}' with command: {} {:?} {}",
+            worker_id, tool_name, config.executable, config.args, port_arg_for_log);
+
         let stdin = child.stdin.take();
-        
+
+        if let Some(stdout) = child.stdout.take() {
+            let wid = worker_id.clone();
+            let tid = tool_name.to_string();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                let mut buffer = String::new();
+                loop {
+                    match reader.read_line(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(_) => {
+                            let trimmed = buffer.trim_end();
+                            if !trimmed.is_empty() {
+                                log::info!(target: "aunic::worker_manager", "[{}][{}] stdout: {}", wid, tid, trimmed);
+                            }
+                            buffer.clear();
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+        }
+
+        if let Some(stderr) = child.stderr.take() {
+            let wid = worker_id.clone();
+            let tid = tool_name.to_string();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stderr);
+                let mut buffer = String::new();
+                loop {
+                    match reader.read_line(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(_) => {
+                            let trimmed = buffer.trim_end();
+                            if !trimmed.is_empty() {
+                                log::warn!(target: "aunic::worker_manager", "[{}][{}] stderr: {}", wid, tid, trimmed);
+                            }
+                            buffer.clear();
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+        }
+
         self.active_workers.insert(tool_name.to_string(), WorkerHandle {
             worker_id: worker_id.clone(),
             process: Some(child),
             stdin,
         });
+
+        log::info!(target: "aunic::worker_manager", "[{}] Worker '{}' spawned successfully", worker_id, tool_name);
 
         Ok(worker_id)
     }

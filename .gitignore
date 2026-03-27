@@ -3,6 +3,9 @@
 !.pixi/config.toml
 
 aunic/target/*
+aunic/examples/**/vscode/
+!aunic/examples/**/vscode/src/extension.ts
+aunic/examples/lsptool/__pycache__/
 vscode/node_modules
 auni-java/target/*
 

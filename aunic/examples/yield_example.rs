@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 #[tokio::main]
 async fn main() {
-    init_logger();
+    init_logger(true, None);
     
     println!("=== Yield Tool Example (with Yield/Resume) ===");
     println!("This example demonstrates task yielding and resuming:");

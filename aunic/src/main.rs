@@ -5,7 +5,7 @@ use tokio::sync::mpsc;
 mod lsp_server;
 
 fn main() {
-    init_logger();
+    init_logger(true, None);
     
     let worker_manager = WorkerManager::new(50052);
     

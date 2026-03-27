@@ -1,25 +1,228 @@
-use lsp_server::{Connection, Message, Response, Notification, ErrorCode};
+use lsp_server::{Connection, Message, Response, Notification};
 use lsp_types::*;
+use dashmap::DashMap;
+use std::sync::Arc;
+use std::collections::HashMap;
+
+pub struct ActionContext {
+    pub documents: Arc<DashMap<String, String>>,
+}
+
+pub type ActionHandler = Box<dyn Fn(serde_json::Value, &ActionContext) -> Option<serde_json::Value> + Send>;
+
+pub struct LspServer {
+    documents: Arc<DashMap<String, String>>,
+    actions: HashMap<String, ActionHandler>,
+    custom_capabilities: Vec<String>,
+}
+
+impl LspServer {
+    pub fn new() -> Self {
+        Self {
+            documents: Arc::new(DashMap::new()),
+            actions: HashMap::new(),
+            custom_capabilities: Vec::new(),
+        }
+    }
+
+    pub fn on_hover<F>(mut self, handler: F) -> Self
+    where
+        F: Fn(&str, Position, &DashMap<String, String>) -> Option<String> + Send + 'static,
+    {
+        self.actions.insert("textDocument/hover".to_string(), Box::new(move |params, ctx| {
+            if let Ok(hover_params) = serde_json::from_value::<HoverParams>(params) {
+                let uri = hover_params.text_document_position_params.text_document.uri.to_string();
+                let position = hover_params.text_document_position_params.position;
+                
+                if let Some(result) = handler(&uri, position, &ctx.documents) {
+                    let hover = Hover {
+                        contents: HoverContents::Markup(MarkupContent {
+                            kind: MarkupKind::PlainText,
+                            value: result,
+                        }),
+                        range: None,
+                    };
+                    return serde_json::to_value(hover).ok();
+                }
+            }
+            None
+        }));
+        self
+    }
+
+    pub fn on_action<F>(mut self, action_name: &str, handler: F) -> Self
+    where
+        F: Fn(serde_json::Value, &ActionContext) -> Option<serde_json::Value> + Send + 'static,
+    {
+        let full_name = format!("aunic/{}", action_name);
+        self.custom_capabilities.push(full_name.clone());
+        self.actions.insert(full_name, Box::new(handler));
+        self
+    }
+
+    pub fn run(self) {
+        log::info!(target: "aunic::lsp_server", "Starting LSP server in stdio mode");
+
+        let (connection, io_threads) = Connection::stdio();
+        let documents = self.documents.clone();
+        let actions = self.actions;
+        let custom_capabilities = self.custom_capabilities;
+
+        for msg in &connection.receiver {
+            match msg {
+                Message::Request(req) => {
+                    log::debug!(target: "aunic::lsp_server", "Received request: {}", req.method);
+
+                    match req.method.as_str() {
+                        "initialize" => {
+                            Self::handle_initialize(&connection, &req, &custom_capabilities);
+                        }
+                        "shutdown" => {
+                            Self::handle_shutdown(&connection, &req);
+                        }
+                        "exit" => {
+                            break;
+                        }
+                        method => {
+                            if let Some(handler) = actions.get(method) {
+                                let ctx = ActionContext {
+                                    documents: documents.clone(),
+                                };
+                                let result = handler(req.params.clone(), &ctx);
+                                let resp = Response {
+                                    id: req.id.clone(),
+                                    result,
+                                    error: None,
+                                };
+                                let _ = connection.sender.send(Message::Response(resp));
+                            } else {
+                                log::debug!(target: "aunic::lsp_server", "Unhandled request: {}", method);
+                            }
+                        }
+                    }
+                }
+                Message::Notification(notif) => {
+                    log::debug!(target: "aunic::lsp_server", "Received notification: {}", notif.method);
+
+                    match notif.method.as_str() {
+                        "textDocument/didOpen" => {
+                            Self::handle_did_open(&notif, &documents);
+                        }
+                        "textDocument/didChange" => {
+                            Self::handle_did_change(&notif, &documents);
+                        }
+                        "exit" => {
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                Message::Response(resp) => {
+                    log::debug!(target: "aunic::lsp_server", "Received response: id={:?}", resp.id);
+                }
+            }
+        }
+
+        log::info!(target: "aunic::lsp_server", "Shutting down LSP server");
+        drop(connection);
+        let _ = io_threads.join();
+    }
+
+    fn handle_initialize(connection: &Connection, req: &lsp_server::Request, custom_capabilities: &[String]) {
+        let id = req.id.clone();
+        
+        let commands = custom_capabilities.to_vec();
+        
+        let result = serde_json::to_value(InitializeResult {
+            capabilities: ServerCapabilities {
+                text_document_sync: Some(TextDocumentSyncCapability::Kind(
+                    TextDocumentSyncKind::FULL
+                )),
+                hover_provider: Some(HoverProviderCapability::Simple(true)),
+                execute_command_provider: if !commands.is_empty() {
+                    Some(ExecuteCommandOptions {
+                        commands,
+                        work_done_progress_options: Default::default(),
+                    })
+                } else {
+                    None
+                },
+                ..ServerCapabilities::default()
+            },
+            ..InitializeResult::default()
+        }).unwrap();
+
+        let resp = Response {
+            id,
+            result: Some(result),
+            error: None,
+        };
+
+        log::debug!(target: "aunic::lsp_server", "Sending initialize response");
+        let _ = connection.sender.send(Message::Response(resp));
+
+        let notification = Notification {
+            method: "aunic/connected".to_string(),
+            params: serde_json::json!({
+                "message": "Aunic server connected",
+                "timestamp": chrono::Utc::now().to_rfc3339()
+            }),
+        };
+        let _ = connection.sender.send(Message::Notification(notification));
+    }
+
+    fn handle_did_open(notif: &Notification, documents: &DashMap<String, String>) {
+        if let Ok(params) = serde_json::from_value::<DidOpenTextDocumentParams>(notif.params.clone()) {
+            let uri = params.text_document.uri.to_string();
+            let text_len = params.text_document.text.len();
+            documents.insert(uri.clone(), params.text_document.text);
+            log::info!(target: "aunic::lsp_server", "Document opened: {} ({} bytes)", uri, text_len);
+        }
+    }
+
+    fn handle_did_change(notif: &Notification, documents: &DashMap<String, String>) {
+        if let Ok(params) = serde_json::from_value::<DidChangeTextDocumentParams>(notif.params.clone()) {
+            let uri = params.text_document.uri.to_string();
+            if let Some(content_changes) = params.content_changes.first() {
+                let text_len = content_changes.text.len();
+                documents.insert(uri.clone(), content_changes.text.clone());
+                log::info!(target: "aunic::lsp_server", "Document changed: {} ({} bytes)", uri, text_len);
+            }
+        }
+    }
+
+    fn handle_shutdown(connection: &Connection, req: &lsp_server::Request) {
+        let id = req.id.clone();
+        let resp = Response {
+            id,
+            result: Some(serde_json::Value::Null),
+            error: None,
+        };
+        let _ = connection.sender.send(Message::Response(resp));
+    }
+}
+
+impl Default for LspServer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 pub fn run_stdio_server() {
-    log::info!(target: "aunic::server", "Starting Aunic server in stdio mode");
-    
-    // 初始化LSP连接
+    log::info!(target: "aunic::lsp_server", "Starting Aunic server in stdio mode");
+
     let (connection, io_threads) = Connection::stdio();
 
-    // 主循环，处理请求
     for msg in &connection.receiver {
         match msg {
             Message::Request(req) => {
-                log::debug!(target: "aunic::message", "Received request: {}", req.method);
-                
+                log::debug!(target: "aunic::lsp_server", "Received request: {}", req.method);
+
                 if req.method == "initialize" {
-                    // 构建初始化响应
-                    let id = req.id;
+                    let id = req.id.clone();
                     let result = serde_json::to_value(InitializeResult {
                         capabilities: ServerCapabilities {
                             hover_provider: Some(HoverProviderCapability::Simple(true)),
-                            // 添加自定义命令支持
                             execute_command_provider: Some(ExecuteCommandOptions {
                                 commands: vec!["aunic.testCommand".to_string()],
                                 work_done_progress_options: Default::default(),
@@ -28,17 +231,15 @@ pub fn run_stdio_server() {
                         },
                         ..InitializeResult::default()
                     }).unwrap();
-                    
+
                     let resp = Response {
                         id,
                         result: Some(result),
                         error: None,
                     };
-                    
-                    log::debug!(target: "aunic::message", "Sending initialize response");
-                    connection.sender.send(Message::Response(resp)).unwrap();
-                    
-                    // 发送连接成功的通知
+
+                    let _ = connection.sender.send(Message::Response(resp));
+
                     let notification = Notification {
                         method: "aunic/connected".to_string(),
                         params: serde_json::json!({
@@ -46,114 +247,43 @@ pub fn run_stdio_server() {
                             "timestamp": chrono::Utc::now().to_rfc3339()
                         }),
                     };
-                    
-                    log::debug!(target: "aunic::message", "Sending connected notification");
-                    connection.sender.send(Message::Notification(notification)).unwrap();
+
+                    let _ = connection.sender.send(Message::Notification(notification));
                 } else if req.method == "textDocument/hover" {
-                    // 处理hover请求
-                    let id = req.id;
+                    let id = req.id.clone();
                     let hover = Hover {
                         contents: HoverContents::Scalar(MarkedString::String("这是一个简单的LSP服务器示例".to_string())),
                         range: None,
                     };
-                    
+
                     let resp = Response {
                         id,
                         result: serde_json::to_value(hover).ok(),
                         error: None,
                     };
-                    
-                    log::debug!(target: "aunic::message", "Sending hover response");
+
                     let _ = connection.sender.send(Message::Response(resp));
-                } else if req.method == "ping" {
-                    // 处理ping请求，返回pong响应
-                    let id = req.id;
-                    let pong_response = serde_json::json!({
-                        "result": "Pong from Rust server!"
-                    });
-                    
-                    let resp = Response {
-                        id,
-                        result: Some(pong_response),
-                        error: None,
-                    };
-                    
-                    log::debug!(target: "aunic::message", "Sending ping response");
-                    connection.sender.send(Message::Response(resp)).unwrap();
-                } else if req.method == "workspace/executeCommand" {
-                    // 处理自定义命令
-                    let id = req.id;
-                    
-                    // 解析命令参数
-                    if let Ok(params) = serde_json::from_value::<ExecuteCommandParams>(req.params.clone()) {
-                        if params.command == "aunic.testCommand" {
-                            // 执行测试命令，返回一段文字
-                            let result = serde_json::json!({
-                                "message": "Hello from Aunic server! This is a test message."
-                            });
-                            
-                            let resp = Response {
-                                id,
-                                result: Some(result),
-                                error: None,
-                            };
-                            
-                            log::debug!(target: "aunic::message", "Sending test command response");
-                            connection.sender.send(Message::Response(resp)).unwrap();
-                            continue;
-                        }
-                    }
-                    
-                    // 未知命令
-                    let resp = Response {
-                        id,
-                        result: None,
-                        error: Some(lsp_server::ResponseError {
-                            code: ErrorCode::MethodNotFound as i32,
-                            message: "Command not found".to_string(),
-                            data: None,
-                        }),
-                    };
-                    
-                    connection.sender.send(Message::Response(resp)).unwrap();
                 } else if req.method == "shutdown" {
-                    // 处理shutdown请求
-                    let id = req.id;
+                    let id = req.id.clone();
                     let resp = Response {
                         id,
                         result: Some(serde_json::Value::Null),
                         error: None,
                     };
-                    
-                    log::debug!(target: "aunic::message", "Sending shutdown response");
-                    connection.sender.send(Message::Response(resp)).unwrap();
+                    let _ = connection.sender.send(Message::Response(resp));
                 } else if req.method == "exit" {
-                    // 处理exit通知
-                    log::info!(target: "aunic::server", "Received exit request, shutting down");
                     break;
                 }
             }
             Message::Notification(notif) => {
-                log::debug!(target: "aunic::message", "Received notification: {}", notif.method);
-                
                 if notif.method == "exit" {
-                    // 处理exit通知
-                    // 关闭连接，确保IO线程能够结束
-                    log::info!(target: "aunic::server", "Received exit notification, shutting down");
-                    drop(connection);
                     break;
-                } else if notif.method == "textDocument/didChange" {
-                    // 处理textDocument/didChange通知
-                    log::info!(target: "aunic::message", 
-                        "Received textDocument/didChange notification - Params: {:?}", 
-                        notif.params);
                 }
             }
             _ => {}
         }
     }
 
-    // 等待IO线程结束
     let _ = io_threads.join();
-    log::info!(target: "aunic::server", "Aunic server stopped");
+    log::info!(target: "aunic::lsp_server", "Aunic server stopped");
 }

@@ -1,0 +1,14 @@
+[tools.document_analyzer]
+name = "document_analyzer"
+version = "1.0.0"
+executable = "pixi"
+args = ["run", "--manifest-path", "/home/zhangchi/auni/auni_pixi/pixi.toml", "python", "-u", "/home/zhangchi/auni/auni_pixi/aunic/examples/lsptool/document_analyzer.py"]
+working_directory = "."
+stop_method = "graceful"
+port_string = "--port={}"
+
+[tools.document_analyzer.interactions.count_chars]
+description = "Count characters in the document"
+send = "count_chars"
+expect = { type = "string" }
+params = ["document_text"]

@@ -1,0 +1,94 @@
+use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_logger, LspServer};
+use std::thread;
+use tokio::sync::mpsc;
+
+fn main() {
+    let log_path = std::path::PathBuf::from("/home/zhangchi/auni/auni_pixi/aunic/logs/lsp_example.log");
+    init_logger(false, Some(log_path));
+    
+    log::info!(target: "aunic::lsp_example", "Starting LSP server...");
+    
+    let worker_manager = WorkerManager::from_config(50055, "/home/zhangchi/auni/auni_pixi/aunic/examples/lsptool/lsptool.toml")
+        .expect("Failed to load config");
+    
+    let (event_tx, event_rx) = mpsc::channel(32);
+    let orchestrator = Orchestrator::new(worker_manager, event_rx);
+    
+    let grpc_server = GrpcServer::new(50055, event_tx.clone());
+    
+    let _orchestrator_thread = thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            orchestrator.run().await;
+        });
+    });
+    
+    let _grpc_thread = thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            if let Err(e) = grpc_server.serve().await {
+                log::error!(target: "aunic::lsp_example", "gRPC server error: {}", e);
+            }
+        });
+    });
+    
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    
+    log::info!(target: "aunic::lsp_example", "gRPC threads started, entering stdio server...");
+    
+    let event_tx_clone = event_tx.clone();
+    
+    LspServer::new()
+        .on_hover(move |uri, _position, documents| {
+            log::info!(target: "aunic::lsp_example", "Hover request for: {}", uri);
+            
+            if let Some(text) = documents.get(uri) {
+                let result = call_analyzer(&event_tx_clone, format!("hover_{}", uri), vec![text.clone()]);
+                log::info!(target: "aunic::lsp_example", "Analyzer result: {}", result);
+                Some(result)
+            } else {
+                log::warn!(target: "aunic::lsp_example", "Document not found: {}", uri);
+                None
+            }
+        })
+        .on_action("analyze", |params, ctx| {
+            if let Some(uri) = params.get("uri").and_then(|u| u.as_str()) {
+                if let Some(text) = ctx.documents.get(uri) {
+                    let char_count = text.len();
+                    return Some(serde_json::json!({
+                        "uri": uri,
+                        "charCount": char_count
+                    }));
+                }
+            }
+            None
+        })
+        .run();
+    
+    log::info!(target: "aunic::lsp_example", "Shutting down...");
+}
+
+fn call_analyzer(
+    event_tx: &mpsc::Sender<OrchestrationEvent>,
+    trace_id: String,
+    params: Vec<String>,
+) -> String {
+    log::debug!(target: "aunic::lsp_example", "Calling analyzer: trace_id={}, params={:?}", trace_id, params.iter().map(|p| p.len()).collect::<Vec<_>>());
+    
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        let _ = event_tx.send(OrchestrationEvent::SubmitTask {
+            worker_id: "document_analyzer".to_string(),
+            trace_id,
+            interaction: "count_chars".to_string(),
+            params,
+            reply_to: reply_tx,
+        }).await;
+        
+        tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            reply_rx
+        ).await.ok().and_then(|r| r.ok()).unwrap_or_default()
+    })
+}

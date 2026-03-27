@@ -5,11 +5,11 @@ use tokio::time::{sleep, Duration};
 
 #[tokio::main]
 async fn main() {
-    init_logger();
+    init_logger(true, None);
     
     println!("Testing Scheduler with pingpong tool...");
     
-    let worker_manager = WorkerManager::from_config(50051, "examples/pingpongtool.toml")
+    let worker_manager = WorkerManager::from_config(50051, "examples/pingpong/pingpongtool.toml")
         .expect("Failed to load config");
     
     let (event_tx, event_rx) = mpsc::channel(32);
