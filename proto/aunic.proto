@@ -44,8 +44,9 @@ message StartTaskCommand {
 }
 
 message TaskYield {
-  string current_function = 1;
-  string yield_reason = 2;
+  string trace_id = 1;
+  string current_function = 2;
+  string yield_reason = 3;
 }
 
 message ResumeTaskCommand {

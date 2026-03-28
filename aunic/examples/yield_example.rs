@@ -98,7 +98,13 @@ async fn main() {
         }
         Err(_) => {
             println!("Task did not complete normally");
-            sleep(Duration::from_secs(2)).await;
         }
     }
+
+    sleep(Duration::from_millis(100)).await;
+    
+    let _ = event_tx.send(OrchestrationEvent::Shutdown).await;
+    
+    sleep(Duration::from_millis(200)).await;
+    println!("\nDone.");
 }

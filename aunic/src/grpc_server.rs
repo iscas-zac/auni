@@ -91,7 +91,7 @@ impl AnalysisOrchestrator for GrpcService {
                                 Payload::Yield(yield_msg) => {
                                     let _ = event_tx.send(OrchestrationEvent::TaskYield { 
                                         worker_id: worker_id.clone(), 
-                                        trace_id: yield_msg.current_function,
+                                        trace_id: yield_msg.trace_id,
                                         yield_reason: yield_msg.yield_reason,
                                     }).await;
                                 }

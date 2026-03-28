@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0b\x61unic.proto\x12\x05\x61unic\"\xc1\x01\n\rWorkerMessage\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12#\n\x05ready\x18\x02 \x01(\x0b\x32\x12.aunic.WorkerReadyH\x00\x12!\n\x05yield\x18\x03 \x01(\x0b\x32\x10.aunic.TaskYieldH\x00\x12)\n\tcompleted\x18\x04 \x01(\x0b\x32\x14.aunic.TaskCompletedH\x00\x12\x1f\n\x03log\x18\x05 \x01(\x0b\x32\x10.aunic.WorkerLogH\x00\x42\t\n\x07payload\"\xbf\x01\n\x14OrchestrationMessage\x12\x10\n\x08trace_id\x18\x01 \x01(\t\x12-\n\nstart_task\x18\x02 \x01(\x0b\x32\x17.aunic.StartTaskCommandH\x00\x12/\n\x0bresume_task\x18\x03 \x01(\x0b\x32\x18.aunic.ResumeTaskCommandH\x00\x12*\n\x08shutdown\x18\x04 \x01(\x0b\x32\x16.aunic.ShutdownCommandH\x00\x42\t\n\x07payload\"D\n\x0bWorkerReady\x12\x16\n\x0e\x65ngine_version\x18\x01 \x01(\t\x12\x1d\n\x15max_concurrrent_tasks\x18\x02 \x01(\x05\"D\n\x10StartTaskCommand\x12\x1a\n\x12\x66unction_signature\x18\x01 \x01(\t\x12\x14\n\x0cproject_path\x18\x02 \x01(\t\";\n\tTaskYield\x12\x18\n\x10\x63urrent_function\x18\x01 \x01(\t\x12\x14\n\x0cyield_reason\x18\x02 \x01(\t\",\n\x11ResumeTaskCommand\x12\x17\n\x0ftarget_function\x18\x01 \x01(\t\"*\n\rTaskCompleted\x12\x19\n\x11\x61nalyzed_function\x18\x01 \x01(\t\"!\n\x0fShutdownCommand\x12\x0e\n\x06reason\x18\x01 \x01(\t\"q\n\tWorkerLog\x12(\n\x05level\x18\x01 \x01(\x0e\x32\x19.aunic.WorkerLog.LogLevel\x12\x0f\n\x07message\x18\x02 \x01(\t\")\n\x08LogLevel\x12\x08\n\x04INFO\x10\x00\x12\x08\n\x04WARN\x10\x01\x12\t\n\x05\x45RROR\x10\x02\x32^\n\x14\x41nalysisOrchestrator\x12\x46\n\rConnectWorker\x12\x14.aunic.WorkerMessage\x1a\x1b.aunic.OrchestrationMessage(\x01\x30\x01\x42\r\n\tcom.aunicP\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0b\x61unic.proto\x12\x05\x61unic\"\xc1\x01\n\rWorkerMessage\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12#\n\x05ready\x18\x02 \x01(\x0b\x32\x12.aunic.WorkerReadyH\x00\x12!\n\x05yield\x18\x03 \x01(\x0b\x32\x10.aunic.TaskYieldH\x00\x12)\n\tcompleted\x18\x04 \x01(\x0b\x32\x14.aunic.TaskCompletedH\x00\x12\x1f\n\x03log\x18\x05 \x01(\x0b\x32\x10.aunic.WorkerLogH\x00\x42\t\n\x07payload\"\xbf\x01\n\x14OrchestrationMessage\x12\x10\n\x08trace_id\x18\x01 \x01(\t\x12-\n\nstart_task\x18\x02 \x01(\x0b\x32\x17.aunic.StartTaskCommandH\x00\x12/\n\x0bresume_task\x18\x03 \x01(\x0b\x32\x18.aunic.ResumeTaskCommandH\x00\x12*\n\x08shutdown\x18\x04 \x01(\x0b\x32\x16.aunic.ShutdownCommandH\x00\x42\t\n\x07payload\"D\n\x0bWorkerReady\x12\x16\n\x0e\x65ngine_version\x18\x01 \x01(\t\x12\x1d\n\x15max_concurrrent_tasks\x18\x02 \x01(\x05\"D\n\x10StartTaskCommand\x12\x1a\n\x12\x66unction_signature\x18\x01 \x01(\t\x12\x14\n\x0cproject_path\x18\x02 \x01(\t\"M\n\tTaskYield\x12\x10\n\x08trace_id\x18\x01 \x01(\t\x12\x18\n\x10\x63urrent_function\x18\x02 \x01(\t\x12\x14\n\x0cyield_reason\x18\x03 \x01(\t\",\n\x11ResumeTaskCommand\x12\x17\n\x0ftarget_function\x18\x01 \x01(\t\"1\n\rTaskCompleted\x12\x10\n\x08trace_id\x18\x01 \x01(\t\x12\x0e\n\x06result\x18\x02 \x01(\t\"!\n\x0fShutdownCommand\x12\x0e\n\x06reason\x18\x01 \x01(\t\"q\n\tWorkerLog\x12(\n\x05level\x18\x01 \x01(\x0e\x32\x19.aunic.WorkerLog.LogLevel\x12\x0f\n\x07message\x18\x02 \x01(\t\")\n\x08LogLevel\x12\x08\n\x04INFO\x10\x00\x12\x08\n\x04WARN\x10\x01\x12\t\n\x05\x45RROR\x10\x02\x32^\n\x14\x41nalysisOrchestrator\x12\x46\n\rConnectWorker\x12\x14.aunic.WorkerMessage\x1a\x1b.aunic.OrchestrationMessage(\x01\x30\x01\x42\r\n\tcom.aunicP\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -41,17 +41,17 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_STARTTASKCOMMAND']._serialized_start=482
   _globals['_STARTTASKCOMMAND']._serialized_end=550
   _globals['_TASKYIELD']._serialized_start=552
-  _globals['_TASKYIELD']._serialized_end=611
-  _globals['_RESUMETASKCOMMAND']._serialized_start=613
-  _globals['_RESUMETASKCOMMAND']._serialized_end=657
-  _globals['_TASKCOMPLETED']._serialized_start=659
-  _globals['_TASKCOMPLETED']._serialized_end=701
-  _globals['_SHUTDOWNCOMMAND']._serialized_start=703
-  _globals['_SHUTDOWNCOMMAND']._serialized_end=736
-  _globals['_WORKERLOG']._serialized_start=738
-  _globals['_WORKERLOG']._serialized_end=851
-  _globals['_WORKERLOG_LOGLEVEL']._serialized_start=810
-  _globals['_WORKERLOG_LOGLEVEL']._serialized_end=851
-  _globals['_ANALYSISORCHESTRATOR']._serialized_start=853
-  _globals['_ANALYSISORCHESTRATOR']._serialized_end=947
+  _globals['_TASKYIELD']._serialized_end=629
+  _globals['_RESUMETASKCOMMAND']._serialized_start=631
+  _globals['_RESUMETASKCOMMAND']._serialized_end=675
+  _globals['_TASKCOMPLETED']._serialized_start=677
+  _globals['_TASKCOMPLETED']._serialized_end=726
+  _globals['_SHUTDOWNCOMMAND']._serialized_start=728
+  _globals['_SHUTDOWNCOMMAND']._serialized_end=761
+  _globals['_WORKERLOG']._serialized_start=763
+  _globals['_WORKERLOG']._serialized_end=876
+  _globals['_WORKERLOG_LOGLEVEL']._serialized_start=835
+  _globals['_WORKERLOG_LOGLEVEL']._serialized_end=876
+  _globals['_ANALYSISORCHESTRATOR']._serialized_start=878
+  _globals['_ANALYSISORCHESTRATOR']._serialized_end=972
 # @@protoc_insertion_point(module_scope)

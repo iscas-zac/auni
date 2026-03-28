@@ -40,8 +40,8 @@ class ToolAWorker:
         try:
             for msg in responses:
                 self._handle_message(msg)
-        except grpc.RpcError as e:
-            print(f"[{self.worker_id}] Stream ended: {e}", flush=True)
+        except grpc.RpcError:
+            pass  # Server closed connection
     
     def _handle_message(self, msg):
         print(f"[{self.worker_id}] Received: trace_id={msg.trace_id}", flush=True)
@@ -77,7 +77,8 @@ class ToolAWorker:
                 # Use getattr to access 'yield' field (Python keyword)
                 yield_field = getattr(yield_msg, 'yield')
                 yield_field.CopyFrom(aunic_pb2.TaskYield(
-                    current_function=trace_id,
+                    trace_id=trace_id,
+                    current_function="compute",
                     yield_reason=f"need_tool_b:process({result})"
                 ))
                 self.outgoing_queue.put(yield_msg)
@@ -90,7 +91,7 @@ class ToolAWorker:
                 completed = aunic_pb2.WorkerMessage(
                     worker_id=self.worker_id,
                     completed=aunic_pb2.TaskCompleted(
-                        analyzed_function=f"{trace_id}:{result}"
+                        trace_id=trace_id, result=result
                     )
                 )
                 self.outgoing_queue.put(completed)
@@ -116,7 +117,7 @@ class ToolAWorker:
             completed = aunic_pb2.WorkerMessage(
                 worker_id=self.worker_id,
                 completed=aunic_pb2.TaskCompleted(
-                    analyzed_function=f"{trace_id}:{result}"
+                    trace_id=trace_id, result=result
                 )
             )
             self.outgoing_queue.put(completed)
@@ -126,7 +127,7 @@ class ToolAWorker:
             completed = aunic_pb2.WorkerMessage(
                 worker_id=self.worker_id,
                 completed=aunic_pb2.TaskCompleted(
-                    analyzed_function=f"{trace_id}:{result}"
+                    trace_id=trace_id, result=result
                 )
             )
             self.outgoing_queue.put(completed)

@@ -39,8 +39,8 @@ class ToolBWorker:
         try:
             for msg in responses:
                 self._handle_message(msg)
-        except grpc.RpcError as e:
-            print(f"[{self.worker_id}] Stream ended: {e}", flush=True)
+        except grpc.RpcError:
+            pass  # Server closed connection
     
     def _handle_message(self, msg):
         print(f"[{self.worker_id}] Received: trace_id={msg.trace_id}", flush=True)
@@ -69,7 +69,7 @@ class ToolBWorker:
             completed = aunic_pb2.WorkerMessage(
                 worker_id=self.worker_id,
                 completed=aunic_pb2.TaskCompleted(
-                    analyzed_function=f"{trace_id}:{result}"
+                    trace_id=trace_id, result=result
                 )
             )
             self.outgoing_queue.put(completed)

@@ -178,6 +178,7 @@ public abstract class AunicWorker {
         WorkerMessage msg = WorkerMessage.newBuilder()
                 .setWorkerId(workerId)
                 .setYield(TaskYield.newBuilder()
+                        .setTraceId(traceId)
                         .setCurrentFunction(currentFunction)
                         .setYieldReason(yieldReason)
                         .build())
