@@ -118,6 +118,17 @@ impl Orchestrator {
         }
     }
 
+    pub fn new_shared(worker_manager: Arc<tokio::sync::Mutex<WorkerManager>>, event_rx: mpsc::Receiver<OrchestrationEvent>) -> Self {
+        Self {
+            event_rx,
+            blackboard: Arc::new(GlobalBlackboard::new()),
+            worker_manager,
+            worker_channels: DashMap::new(),
+            tasks: DashMap::new(),
+            pending_tasks_by_worker: DashMap::new(),
+        }
+    }
+
     pub fn new_with_blackboard(worker_manager: WorkerManager, event_rx: mpsc::Receiver<OrchestrationEvent>, blackboard: Arc<GlobalBlackboard>) -> Self {
         Self {
             event_rx,

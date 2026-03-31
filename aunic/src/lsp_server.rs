@@ -84,19 +84,37 @@ impl LspServer {
                             break;
                         }
                         method => {
-                            if let Some(handler) = actions.get(method) {
-                                let ctx = ActionContext {
-                                    documents: documents.clone(),
-                                };
-                                let result = handler(req.params.clone(), &ctx);
-                                let resp = Response {
-                                    id: req.id.clone(),
-                                    result,
-                                    error: None,
-                                };
-                                let _ = connection.sender.send(Message::Response(resp));
+                            let action_name = if method == "workspace/executeCommand" {
+                                req.params.get("command").and_then(|c| c.as_str())
                             } else {
-                                log::debug!(target: "aunic::lsp_server", "Unhandled request: {}", method);
+                                Some(method)
+                            };
+
+                            if let Some(name) = action_name {
+                                if let Some(handler) = actions.get(name) {
+                                    let ctx = ActionContext {
+                                        documents: documents.clone(),
+                                    };
+                                    
+                                    let params = if method == "workspace/executeCommand" {
+                                        req.params.get("arguments")
+                                            .and_then(|a| a.as_array())
+                                            .and_then(|a| a.first().cloned())
+                                            .unwrap_or_else(|| serde_json::json!({}))
+                                    } else {
+                                        req.params.clone()
+                                    };
+                                    
+                                    let result = handler(params, &ctx);
+                                    let resp = Response {
+                                        id: req.id.clone(),
+                                        result,
+                                        error: None,
+                                    };
+                                    let _ = connection.sender.send(Message::Response(resp));
+                                } else {
+                                    log::debug!(target: "aunic::lsp_server", "Unhandled request: {}", method);
+                                }
                             }
                         }
                     }

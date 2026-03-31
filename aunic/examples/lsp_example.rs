@@ -1,5 +1,6 @@
 use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_logger, LspServer};
 use std::thread;
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 fn main() {
@@ -11,8 +12,10 @@ fn main() {
     let worker_manager = WorkerManager::from_config(50055, "/home/zhangchi/auni/auni_pixi/aunic/examples/lsptool/lsptool.toml")
         .expect("Failed to load config");
     
+    let worker_manager = Arc::new(tokio::sync::Mutex::new(worker_manager));
+    
     let (event_tx, event_rx) = mpsc::channel(32);
-    let orchestrator = Orchestrator::new(worker_manager, event_rx);
+    let orchestrator = Orchestrator::new_shared(worker_manager.clone(), event_rx);
     
     let grpc_server = GrpcServer::new(50055, event_tx.clone());
     
@@ -37,6 +40,7 @@ fn main() {
     log::info!(target: "aunic::lsp_example", "gRPC threads started, entering stdio server...");
     
     let event_tx_clone = event_tx.clone();
+    let wm_clone = worker_manager.clone();
     
     LspServer::new()
         .on_hover(move |uri, _position, documents| {
@@ -62,6 +66,18 @@ fn main() {
                 }
             }
             None
+        })
+        .on_action("listWorkers", move |_params, _ctx| {
+            let wm = wm_clone.clone();
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async {
+                let mut manager = wm.lock().await;
+                let workers = manager.list_workers_with_status();
+                log::info!(target: "aunic::lsp_example", "listWorkers returning {} workers", workers.len());
+                Some(serde_json::json!({
+                    "workers": workers
+                }))
+            })
         })
         .run();
     

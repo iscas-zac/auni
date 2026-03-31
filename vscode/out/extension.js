@@ -36,83 +36,133 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.activate = activate;
 exports.deactivate = deactivate;
 const vscode = __importStar(require("vscode"));
-const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
+const fs = __importStar(require("fs"));
 const node_1 = require("vscode-languageclient/node");
-// 全局客户端实例
-let client = null;
-// 获取服务器路径
+let client;
+let outputChannel;
+let traceChannel;
+let workersProvider;
 function getServerPath() {
-    // 尝试多种可能的服务器路径
-    const possiblePaths = [
-        path.join(__dirname, '..', '..', 'aunic', 'target', 'debug', 'aunic'),
-        path.join(process.cwd(), 'aunic', 'target', 'debug', 'aunic'),
-        path.join(__dirname, '..', 'aunic', 'target', 'debug', 'aunic'),
-        '/home/zhangchi/auni/auni_pixi/aunic/target/debug/aunic' // 绝对路径
+    const config = vscode.workspace.getConfiguration('aunic');
+    const configPath = config.get('serverPath');
+    if (configPath && fs.existsSync(configPath)) {
+        return configPath;
+    }
+    const workspaceFolders = vscode.workspace.workspaceFolders;
+    if (workspaceFolders) {
+        const workspaceRoot = workspaceFolders[0].uri.fsPath;
+        const possiblePaths = [
+            path.join(workspaceRoot, 'aunic', 'target', 'debug', 'aunic'),
+            path.join(workspaceRoot, 'target', 'debug', 'aunic'),
+            path.join(workspaceRoot, '..', 'aunic', 'target', 'debug', 'aunic'),
+        ];
+        for (const p of possiblePaths) {
+            if (fs.existsSync(p)) {
+                return p;
+            }
+        }
+    }
+    const absolutePaths = [
+        '/home/zhangchi/auni/auni_pixi/aunic/target/debug/aunic',
     ];
-    for (const pathOption of possiblePaths) {
-        console.log('Checking path:', pathOption);
-        console.log('Exists:', fs.existsSync(pathOption));
-        if (fs.existsSync(pathOption)) {
-            return pathOption;
+    for (const p of absolutePaths) {
+        if (fs.existsSync(p)) {
+            return p;
         }
     }
     return null;
 }
-// 注册所有命令
-function registerCommands(context) {
-    // 注册测试命令
-    const testCommandDisposable = vscode.commands.registerCommand('aunic.testCommand1', async () => {
-        vscode.window.showInformationMessage('Executing Aunic test command...');
-    });
-    // 注册新命令，用于从服务器获取字符串
-    const getStringCommandDisposable = vscode.commands.registerCommand('aunic.getString', async () => {
-        if (!client) {
-            vscode.window.showErrorMessage('Aunic client not initialized');
-            return;
-        }
-        try {
-            vscode.window.showInformationMessage('Fetching string from Aunic server...');
-            // 调用服务器的testCommand命令
-            const result = await client.sendRequest('workspace/executeCommand', {
-                command: 'aunic.testCommand'
-            });
-            if (result && result.message) {
-                vscode.window.showInformationMessage(`Aunic server says: ${result.message}`);
-            }
-            else {
-                vscode.window.showInformationMessage('Received empty response from Aunic server');
-            }
-        }
-        catch (error) {
-            vscode.window.showErrorMessage(`Error fetching string: ${error}`);
-        }
-    });
-    context.subscriptions.push(testCommandDisposable);
-    context.subscriptions.push(getStringCommandDisposable);
-}
-// 设置客户端通知监听
-function setupClientNotifications() {
-    if (!client) {
-        return;
+function log(message) {
+    const timestamp = new Date().toISOString();
+    if (outputChannel) {
+        outputChannel.appendLine(`[${timestamp}] ${message}`);
     }
-    // 监听服务器发送的通知
-    client.onNotification('aunic/connected', (message) => {
-        console.log('Received connected notification:', message);
-        if (message.message) {
-            vscode.window.showInformationMessage(`Aunic: ${message.message}`);
+    console.log(message);
+}
+class WorkersTreeDataProvider {
+    constructor() {
+        this._onDidChangeTreeData = new vscode.EventEmitter();
+        this.onDidChangeTreeData = this._onDidChangeTreeData.event;
+        this.workers = [];
+    }
+    refresh(workers) {
+        this.workers = workers;
+        this._onDidChangeTreeData.fire();
+    }
+    getTreeItem(element) {
+        return element;
+    }
+    getChildren(element) {
+        if (element) {
+            return Promise.resolve([]);
         }
-    });
+        if (this.workers.length === 0) {
+            return Promise.resolve([new WorkerItem('(No workers available)', vscode.TreeItemCollapsibleState.None, true)]);
+        }
+        return Promise.resolve(this.workers.map(w => new WorkerItem(w, vscode.TreeItemCollapsibleState.None)));
+    }
+}
+class WorkerItem extends vscode.TreeItem {
+    constructor(label, collapsibleState, isEmpty = false) {
+        super(label, collapsibleState);
+        this.label = label;
+        this.collapsibleState = collapsibleState;
+        this.isEmpty = isEmpty;
+        if (isEmpty) {
+            this.contextValue = 'empty';
+            this.iconPath = new vscode.ThemeIcon('info');
+        }
+        else {
+            this.contextValue = 'worker';
+            this.iconPath = new vscode.ThemeIcon('server');
+        }
+    }
+}
+async function fetchWorkers() {
+    if (!client) {
+        return [];
+    }
+    try {
+        const result = await client.sendRequest('workspace/executeCommand', {
+            command: 'aunic/listWorkers'
+        });
+        if (result && result.workers && Array.isArray(result.workers)) {
+            return result.workers;
+        }
+        return [];
+    }
+    catch (error) {
+        log(`Failed to fetch workers: ${error}`);
+        return [];
+    }
 }
 async function activate(context) {
-    console.log('Aunic VSCode Extension activated!');
+    outputChannel = vscode.window.createOutputChannel('Aunic LSP Debug');
+    traceChannel = vscode.window.createOutputChannel('Aunic LSP Trace');
+    context.subscriptions.push(outputChannel, traceChannel);
+    outputChannel.show(true);
+    workersProvider = new WorkersTreeDataProvider();
+    const treeView = vscode.window.createTreeView('aunicWorkers', {
+        treeDataProvider: workersProvider,
+        showCollapseAll: false
+    });
+    context.subscriptions.push(treeView);
+    const refreshCommand = vscode.commands.registerCommand('aunic.refreshWorkers', async () => {
+        const workers = await fetchWorkers();
+        workersProvider.refresh(workers);
+        vscode.window.showInformationMessage(`Refreshed workers: ${workers.length} found`);
+    });
+    context.subscriptions.push(refreshCommand);
+    log('=== Aunic extension is activating ===');
+    vscode.window.showInformationMessage('Aunic is activating...');
     const serverPath = getServerPath();
     if (!serverPath) {
-        vscode.window.showErrorMessage('Aunic server not found');
+        log('ERROR: Server not found');
+        vscode.window.showErrorMessage('Aunic server not found. Please build it first with: pixi run cargo build');
         return;
     }
-    vscode.window.showInformationMessage(`Using Aunic server at: ${serverPath}`);
-    // 服务器配置
+    log(`Using server at: ${serverPath}`);
     const serverOptions = {
         run: {
             command: serverPath,
@@ -122,42 +172,99 @@ async function activate(context) {
             command: serverPath,
             transport: node_1.TransportKind.stdio,
             options: {
-                env: {
-                    ...process.env,
-                    RUST_BACKTRACE: '1'
-                }
+                env: { ...process.env, RUST_LOG: 'debug' }
             }
         }
     };
-    // 客户端配置
+    const middleware = {
+        sendRequest: async (type, param, token, next) => {
+            const method = typeof type === 'string' ? type : type.method;
+            log(`>>> SEND REQUEST: ${method}`);
+            log(`    params: ${JSON.stringify(param, null, 2)}`);
+            try {
+                const result = await next(type, param, token);
+                log(`<<< RESPONSE for ${method}: ${JSON.stringify(result, null, 2)}`);
+                return result;
+            }
+            catch (error) {
+                log(`<<< ERROR for ${method}: ${error}`);
+                throw error;
+            }
+        },
+        handleDiagnostics: (uri, diagnostics, next) => {
+            log(`<<< DIAGNOSTICS for ${uri}: ${diagnostics.length} items`);
+            return next(uri, diagnostics);
+        },
+        didOpen: (document, next) => {
+            log(`>>> DID OPEN: ${document.uri.toString()} (${document.getText().length} chars)`);
+            return next(document);
+        },
+        didChange: (event, next) => {
+            log(`>>> DID CHANGE: ${event.document.uri.toString()}`);
+            return next(event);
+        },
+        didClose: (document, next) => {
+            log(`>>> DID CLOSE: ${document.uri.toString()}`);
+            return next(document);
+        },
+        provideHover: async (document, position, token, next) => {
+            log(`>>> HOVER REQUEST at ${document.uri.toString()}:${position.line}:${position.character}`);
+            log(`    document text length: ${document.getText().length}`);
+            try {
+                const result = await next(document, position, token);
+                if (result) {
+                    log(`<<< HOVER RESULT: ${JSON.stringify(result)}`);
+                }
+                else {
+                    log(`<<< HOVER RESULT: null`);
+                }
+                return result;
+            }
+            catch (error) {
+                log(`<<< HOVER ERROR: ${error}`);
+                throw error;
+            }
+        },
+    };
     const clientOptions = {
         documentSelector: [
-            {
-                scheme: 'file',
-                language: 'java' // 可以根据需要添加其他语言
-            }
+            { scheme: 'file', language: 'plaintext' },
+            { scheme: 'file', language: 'markdown' },
+            { scheme: 'file', language: 'rust' },
+            { scheme: 'file', language: 'python' },
+            { scheme: 'file', language: 'java' },
+            { scheme: 'file', language: 'javascript' },
+            { scheme: 'file', language: 'typescript' },
         ],
-        outputChannelName: 'Aunic Language Server',
-        synchronize: {
-            fileEvents: []
-        }
+        outputChannel: traceChannel,
+        traceOutputChannel: traceChannel,
+        middleware: middleware,
     };
-    // 创建语言客户端
     client = new node_1.LanguageClient('aunic', 'Aunic Language Server', serverOptions, clientOptions);
-    // 设置通知监听
-    setupClientNotifications();
-    // 注册命令
-    registerCommands(context);
-    // 启动客户端
-    await client.start();
-    // 启动时打印信息
-    console.log('Aunic VSCode Extension initialized and ready!');
-    vscode.window.showInformationMessage('Aunic VSCode Extension initialized and ready!');
-}
-function deactivate() {
-    console.log('Aunic VSCode Extension deactivated!');
-    if (!client) {
-        return undefined;
+    client.onDidChangeState((event) => {
+        log(`Client state changed: ${event.oldState} -> ${event.newState}`);
+        if (event.newState === 2) {
+            setTimeout(async () => {
+                const workers = await fetchWorkers();
+                workersProvider.refresh(workers);
+            }, 1000);
+        }
+    });
+    try {
+        log('Starting client...');
+        await client.start();
+        log('Client started successfully!');
+        vscode.window.showInformationMessage('Aunic started! Hover over any document to see character count.');
     }
-    return client.stop();
+    catch (error) {
+        log(`Failed to start client: ${error}`);
+        vscode.window.showErrorMessage(`Failed to start Aunic: ${error}`);
+        client = undefined;
+    }
+}
+async function deactivate() {
+    if (client) {
+        await client.stop();
+        client = undefined;
+    }
 }

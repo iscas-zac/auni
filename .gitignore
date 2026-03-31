@@ -4,10 +4,11 @@
 
 aunic/target/*
 aunic/examples/**/vscode/
-!aunic/examples/**/vscode/src/extension.ts
+!aunic/examples/**/vscode/src/
 aunic/examples/lsptool/__pycache__/
 aunic/examples/yieldtool/__pycache__/
 vscode/node_modules
+vscode/out/
 auni-java/target/*
 
 auni-java/logs/*

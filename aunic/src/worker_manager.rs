@@ -245,6 +245,58 @@ impl WorkerManager {
     pub fn list_tools(&self) -> Vec<&String> {
         self.tool_registry.keys().collect()
     }
+
+    pub fn list_workers_with_status(&mut self) -> Vec<WorkerInfo> {
+        let names: Vec<String> = self.tool_registry.keys().cloned().collect();
+        
+        let mut result = Vec::new();
+        for name in names {
+            let status = if self.is_worker_alive(&name) {
+                WorkerStatus::Online
+            } else {
+                WorkerStatus::Offline
+            };
+            
+            let config = self.tool_registry.get(&name).unwrap();
+            let interactions: Vec<String> = config.interactions.keys().cloned().collect();
+            result.push(WorkerInfo {
+                name,
+                version: config.version.clone(),
+                status,
+                executable: config.executable.clone(),
+                args: config.args.clone(),
+                working_directory: config.working_directory.clone(),
+                interactions,
+            });
+        }
+        result
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkerInfo {
+    pub name: String,
+    pub version: String,
+    pub status: WorkerStatus,
+    pub executable: String,
+    pub args: Vec<String>,
+    pub working_directory: String,
+    pub interactions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub enum WorkerStatus {
+    Online,
+    Offline,
+}
+
+impl std::fmt::Display for WorkerStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WorkerStatus::Online => write!(f, "online"),
+            WorkerStatus::Offline => write!(f, "offline"),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

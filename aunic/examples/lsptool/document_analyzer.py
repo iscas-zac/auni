@@ -65,7 +65,8 @@ class DocumentAnalyzer:
         completed = aunic_pb2.WorkerMessage(
             worker_id=self.worker_id,
             completed=aunic_pb2.TaskCompleted(
-                analyzed_function=f"{trace_id}:{result}"
+                trace_id=trace_id,
+                result=result
             )
         )
         self.outgoing_queue.put(completed)
@@ -75,7 +76,8 @@ class DocumentAnalyzer:
         completed = aunic_pb2.WorkerMessage(
             worker_id=self.worker_id,
             completed=aunic_pb2.TaskCompleted(
-                analyzed_function=f"{trace_id}:{result}"
+                trace_id=trace_id,
+                result=result
             )
         )
         self.outgoing_queue.put(completed)

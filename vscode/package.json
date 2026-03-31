@@ -14,16 +14,41 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "aunic-explorer",
+          "title": "Aunic",
+          "icon": "resources/server.svg"
+        }
+      ]
+    },
+    "views": {
+      "aunic-explorer": [
+        {
+          "id": "aunicWorkers",
+          "name": "Workers"
+        }
+      ]
+    },
     "commands": [
       {
-        "command": "aunic.testCommand1",
-        "title": "Aunic: Test Command"
-      },
-      {
-        "command": "aunic.getString",
-        "title": "Aunic: Get String from Server"
+        "command": "aunic.refreshWorkers",
+        "title": "Aunic: Refresh Workers",
+        "icon": {
+          "view": "resources/refresh.svg"
+        }
       }
-    ]
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "aunic.refreshWorkers",
+          "when": "view == aunicWorkers",
+          "group": "navigation"
+        }
+      ]
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",

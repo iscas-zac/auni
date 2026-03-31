@@ -1,0 +1,8 @@
+[tools.taie_worker]
+name = "taie_worker"
+version = "0.5.0"
+executable = "java"
+args = ["-cp", "../auni-java/target/aunic-java-0.1.0.jar:../auni-java/target/lib/*:build/classes/java/main", "pascal.taie.aunic.TaieWorker"]
+working_directory = "/home/zhangchi/auni/auni_pixi/Tai-e"
+stop_method = "graceful"
+port_string = "--port={}"

@@ -17,6 +17,11 @@ fn main() {
                 "timestamp": chrono::Utc::now().to_rfc3339()
             }))
         })
+        .on_action("listWorkers", |_params, _ctx| {
+            Some(serde_json::json!({
+                "workers": []
+            }))
+        })
         .run();
 
     log::info!(target: "aunic::lsp_simple", "Shutting down...");
