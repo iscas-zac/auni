@@ -3,7 +3,7 @@
 !.pixi/config.toml
 
 aunic/target/*
-aunic/examples/**/vscode/
+aunic/examples/**/vscode/*
 !aunic/examples/**/vscode/src/
 aunic/examples/lsptool/__pycache__/
 aunic/examples/yieldtool/__pycache__/
