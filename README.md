@@ -1,0 +1,3 @@
+# 信道结构
+
+我们目前应该有一条从lspserver和grpcserver发出、orchestrator接收的上行总线、一组orchestrator管理的任务下发通道、一些main中转的临时建立的oneshot即时回复信道。我希望额外建立一条从orchestrator到lspserver的outbound信道，使用Tokio::sync::broadcast，提供一些事件，让lsp建立后台线程监听这些事件后转发到vscode，例如上面提到的worker上线状态转变，以及未来可能出现的一些耗时更长以至于需要异步收发的分析任务。
