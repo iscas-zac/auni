@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use dashmap::DashMap;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, broadcast};
 
 use crate::worker_manager::WorkerManager;
 use crate::pb::OrchestrationMessage;
@@ -28,6 +28,16 @@ pub enum OrchestrationEvent {
     },
     Shutdown,
 }
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub enum OutboundEvent {
+    WorkerConnected { worker_id: String },
+    WorkerDisconnected { worker_id: String },
+    WorkerReady { worker_id: String },
+    TaskStarted { worker_id: String, trace_id: String, interaction: String },
+    TaskCompleted { worker_id: String, trace_id: String, result: String },
+    TaskFailed { worker_id: String, trace_id: String, error: String },
+}
+
 
 enum TaskState {
     WaitingForConnection {
@@ -104,10 +114,11 @@ pub struct Orchestrator {
     worker_channels: DashMap<String, mpsc::Sender<Result<OrchestrationMessage, tonic::Status>>>,
     tasks: DashMap<String, TaskState>,
     pending_tasks_by_worker: DashMap<String, Vec<String>>,
+    outbound_tx: broadcast::Sender<OutboundEvent>,
 }
 
 impl Orchestrator {
-    pub fn new(worker_manager: WorkerManager, event_rx: mpsc::Receiver<OrchestrationEvent>) -> Self {
+    pub fn new(worker_manager: WorkerManager, event_rx: mpsc::Receiver<OrchestrationEvent>, outbound_tx: broadcast::Sender<OutboundEvent>) -> Self {
         Self {
             event_rx,
             blackboard: Arc::new(GlobalBlackboard::new()),
@@ -115,10 +126,11 @@ impl Orchestrator {
             worker_channels: DashMap::new(),
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
+            outbound_tx,
         }
     }
 
-    pub fn new_shared(worker_manager: Arc<tokio::sync::Mutex<WorkerManager>>, event_rx: mpsc::Receiver<OrchestrationEvent>) -> Self {
+    pub fn new_shared(worker_manager: Arc<tokio::sync::Mutex<WorkerManager>>, event_rx: mpsc::Receiver<OrchestrationEvent>, outbound_tx: broadcast::Sender<OutboundEvent>) -> Self {
         Self {
             event_rx,
             blackboard: Arc::new(GlobalBlackboard::new()),
@@ -126,10 +138,11 @@ impl Orchestrator {
             worker_channels: DashMap::new(),
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
+            outbound_tx,
         }
     }
 
-    pub fn new_with_blackboard(worker_manager: WorkerManager, event_rx: mpsc::Receiver<OrchestrationEvent>, blackboard: Arc<GlobalBlackboard>) -> Self {
+    pub fn new_with_blackboard(worker_manager: WorkerManager, event_rx: mpsc::Receiver<OrchestrationEvent>, blackboard: Arc<GlobalBlackboard>, outbound_tx: broadcast::Sender<OutboundEvent>) -> Self {
         Self {
             event_rx,
             blackboard,
@@ -137,8 +150,10 @@ impl Orchestrator {
             worker_channels: DashMap::new(),
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
+            outbound_tx,
         }
     }
+
 
     pub async fn run(mut self) {
         log::info!(target: "aunic::orchestrator", "[ORCHESTRATOR] Starting event loop");
@@ -146,15 +161,27 @@ impl Orchestrator {
             match event {
                 OrchestrationEvent::WorkerConnected { worker_id, channel } => {
                     log::info!(target: "aunic::orchestrator", "[WORKER] {} connected", worker_id);
+                    log::info!(target: "aunic::orchestrator", "outbound_tx len: {}", self.outbound_tx.len());
                     self.worker_channels.insert(worker_id.clone(), channel);
                     self.process_pending_tasks(&worker_id).await;
+                    let _ = self.outbound_tx.send(OutboundEvent::WorkerConnected {
+                        worker_id: worker_id.clone(),
+                    });
                 }
                 OrchestrationEvent::WorkerReady { worker_id } => {
-                    log::info!(target: "aunic::orchestrator", "[WORKER] {} ready", worker_id);
+
+                    let _ = self.outbound_tx.send(OutboundEvent::WorkerReady {
+                        worker_id: worker_id.clone(),
+                    });
                 }
                 OrchestrationEvent::TaskCompleted { worker_id, trace_id, result } => {
                     log::info!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE] Task completed by worker {} with result: {}", trace_id, worker_id, result);
-                    self.handle_task_completed(trace_id, result).await;
+                    self.handle_task_completed(trace_id.clone(), result.clone()).await;
+                    let _ = self.outbound_tx.send(OutboundEvent::TaskCompleted {
+                        worker_id,
+                        trace_id,
+                        result,
+                    });
                 }
                 OrchestrationEvent::TaskYield { worker_id, trace_id, yield_reason } => {
                     log::info!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE] Task yielded by worker {} (reason: {})", trace_id, worker_id, yield_reason);
@@ -163,6 +190,11 @@ impl Orchestrator {
                 OrchestrationEvent::SubmitTask { worker_id, trace_id, interaction, params, reply_to } => {
                     log::info!(target: "aunic::orchestrator", "[TASK:{}] [SUBMIT] Submitting task from worker {} (interaction: {}, params: {:?})", trace_id, worker_id, interaction, params);
                     self.handle_submit_task(&worker_id, &trace_id, &interaction, &params, reply_to).await;
+                    let _ = self.outbound_tx.send(OutboundEvent::TaskStarted {
+                        worker_id,
+                        trace_id,
+                        interaction,
+                    });
                 }
                 OrchestrationEvent::ResumeTask { worker_id, trace_id, target_function } => {
                     log::info!(target: "aunic::orchestrator", "[TASK:{}] [RESUME] Resuming task on worker {} -> {}", trace_id, worker_id, target_function);

@@ -30,7 +30,8 @@ fn main() {
     let worker_manager = Arc::new(tokio::sync::Mutex::new(worker_manager));
     
     let (event_tx, event_rx) = mpsc::channel(32);
-    let orchestrator = Orchestrator::new_shared(worker_manager.clone(), event_rx);
+    let (outbound_tx, _outbound_rx) = broadcast::channel(64);
+    let orchestrator = Orchestrator::new_shared(worker_manager.clone(), event_rx, outbound_tx);
     
     let grpc_server = GrpcServer::new(port, event_tx.clone());
     

@@ -28,6 +28,10 @@
         {
           "id": "aunicWorkers",
           "name": "Workers"
+        },
+        {
+          "id": "aunicTasks",
+          "name": "Active Tasks"
         }
       ]
     },

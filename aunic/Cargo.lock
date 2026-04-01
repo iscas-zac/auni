@@ -120,6 +120,7 @@ name = "aunic"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "crossbeam-channel",
  "dashmap",
  "env_logger",
  "log",

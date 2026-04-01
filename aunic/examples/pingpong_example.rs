@@ -1,6 +1,6 @@
-use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_logger};
+use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_logger, OutboundEvent};
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, broadcast};
 use tokio::time::{sleep, Duration, timeout};
 
 #[tokio::main]
@@ -13,7 +13,8 @@ async fn main() {
         .expect("Failed to load config");
     
     let (event_tx, event_rx) = mpsc::channel(32);
-    let orchestrator = Orchestrator::new(worker_manager, event_rx);
+    let (outbound_tx, _outbound_rx) = broadcast::channel(64);
+    let orchestrator = Orchestrator::new(worker_manager, event_rx, outbound_tx);
     
     let grpc_server = GrpcServer::new(50051, event_tx.clone());
 

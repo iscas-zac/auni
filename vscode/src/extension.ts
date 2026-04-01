@@ -6,13 +6,21 @@ import {
     LanguageClientOptions,
     ServerOptions,
     TransportKind,
-    Middleware
+    Middleware,
+    NotificationType
 } from 'vscode-languageclient/node';
+
+interface WorkerStatusChangedParams {
+    [key: string]: any;
+}
+
+const WorkerStatusChangedNotification = new NotificationType<WorkerStatusChangedParams>('aunic/workerStatusChanged');
 
 let client: LanguageClient | undefined;
 let outputChannel: vscode.OutputChannel;
 let traceChannel: vscode.OutputChannel;
 let workersProvider: WorkersTreeDataProvider;
+let tasksProvider: TasksTreeDataProvider;
 
 function getServerPath(): string | null {
     const config = vscode.workspace.getConfiguration('aunic');
@@ -106,6 +114,80 @@ class WorkerItem extends vscode.TreeItem {
     }
 }
 
+interface TaskInfo {
+    traceId: string;
+    workerId: string;
+    interaction: string;
+    startTime: Date;
+}
+
+class TasksTreeDataProvider implements vscode.TreeDataProvider<TaskItem> {
+    private _onDidChangeTreeData: vscode.EventEmitter<TaskItem | undefined | null | void> = new vscode.EventEmitter<TaskItem | undefined | null | void>();
+    readonly onDidChangeTreeData: vscode.Event<TaskItem | undefined | null | void> = this._onDidChangeTreeData.event;
+    
+    private tasks: Map<string, TaskInfo> = new Map();
+    
+    addTask(traceId: string, workerId: string, interaction: string): void {
+        this.tasks.set(traceId, {
+            traceId,
+            workerId,
+            interaction,
+            startTime: new Date()
+        });
+        this._onDidChangeTreeData.fire();
+    }
+    
+    removeTask(traceId: string): void {
+        this.tasks.delete(traceId);
+        this._onDidChangeTreeData.fire();
+    }
+    
+    getTreeItem(element: TaskItem): vscode.TreeItem {
+        return element;
+    }
+    
+    getChildren(element?: TaskItem): Thenable<TaskItem[]> {
+        if (element) {
+            return Promise.resolve([]);
+        }
+        
+        if (this.tasks.size === 0) {
+            return Promise.resolve([new TaskItem('(No active tasks)', vscode.TreeItemCollapsibleState.None, true)]);
+        }
+        
+        const items = Array.from(this.tasks.values()).map(task => 
+            new TaskItem(
+                `${task.interaction} (${task.workerId})`,
+                vscode.TreeItemCollapsibleState.None,
+                false,
+                task.traceId
+            )
+        );
+        
+        return Promise.resolve(items);
+    }
+}
+
+class TaskItem extends vscode.TreeItem {
+    constructor(
+        public readonly label: string,
+        public readonly collapsibleState: vscode.TreeItemCollapsibleState,
+        public readonly isEmpty: boolean = false,
+        public readonly traceId?: string
+    ) {
+        super(label, collapsibleState);
+        
+        if (isEmpty) {
+            this.contextValue = 'empty';
+            this.iconPath = new vscode.ThemeIcon('info');
+        } else {
+            this.contextValue = 'task';
+            this.iconPath = new vscode.ThemeIcon('sync~spin');
+            this.tooltip = `Trace ID: ${traceId}`;
+        }
+    }
+}
+
 async function fetchWorkers(): Promise<string[]> {
     if (!client) {
         return [];
@@ -141,6 +223,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     });
     context.subscriptions.push(treeView);
     
+    tasksProvider = new TasksTreeDataProvider();
+    const tasksTreeView = vscode.window.createTreeView('aunicTasks', {
+        treeDataProvider: tasksProvider,
+        showCollapseAll: false
+    });
+    context.subscriptions.push(tasksTreeView);
+    
     const refreshCommand = vscode.commands.registerCommand('aunic.refreshWorkers', async () => {
         const workers = await fetchWorkers();
         workersProvider.refresh(workers);
@@ -163,13 +252,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     
     log(`Using server at: ${serverPath}`);
     
+    const serverArgs = process.env['AUNIC_SERVER_ARGS']?.split(' ') || [];
+    
     const serverOptions: ServerOptions = {
         run: {
             command: serverPath,
+            args: serverArgs,
             transport: TransportKind.stdio
         },
         debug: {
             command: serverPath,
+            args: serverArgs,
             transport: TransportKind.stdio,
             options: {
                 env: { ...process.env, RUST_LOG: 'debug' }
@@ -268,6 +361,34 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         log('Starting client...');
         await client.start();
         log('Client started successfully!');
+        
+        // Listen for worker status change notifications
+        client.onNotification(WorkerStatusChangedNotification, (params: WorkerStatusChangedParams) => {
+            log(`Received worker status change: ${JSON.stringify(params)}`);
+            
+            // Handle different event types
+            if (params.TaskStarted) {
+                const { trace_id, worker_id, interaction } = params.TaskStarted;
+                log(`Task started: ${trace_id} on ${worker_id}`);
+                tasksProvider.addTask(trace_id, worker_id, interaction);
+            } else if (params.TaskCompleted) {
+                const { trace_id } = params.TaskCompleted;
+                log(`Task completed: ${trace_id}`);
+                tasksProvider.removeTask(trace_id);
+            } else if (params.TaskFailed) {
+                const { trace_id } = params.TaskFailed;
+                log(`Task failed: ${trace_id}`);
+                tasksProvider.removeTask(trace_id);
+            } else {
+                // Refresh workers list for other status changes
+                fetchWorkers().then(workers => {
+                    workersProvider.refresh(workers);
+                });
+            }
+        });
+        
+        log('Notification listener registered');
+        
         vscode.window.showInformationMessage('Aunic started! Hover over any document to see character count.');
     } catch (error) {
         log(`Failed to start client: ${error}`);
@@ -277,8 +398,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 }
 
 export async function deactivate(): Promise<void> {
+    log('Deactivating Aunic...');
+    
     if (client) {
+        log('Stopping LSP client...');
         await client.stop();
         client = undefined;
     }
+    
+    log('Aunic deactivated');
 }

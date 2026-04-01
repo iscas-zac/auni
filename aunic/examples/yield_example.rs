@@ -1,6 +1,6 @@
-use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_logger, GlobalBlackboard};
+use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_logger, GlobalBlackboard, OutboundEvent};
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, broadcast};
 use tokio::time::{sleep, Duration};
 use std::sync::Arc;
 
@@ -19,8 +19,9 @@ async fn main() {
         .expect("Failed to load config");
     
     let (event_tx, event_rx) = mpsc::channel(32);
+    let (outbound_tx, _outbound_rx) = broadcast::channel(64);
     let blackboard = Arc::new(GlobalBlackboard::new());
-    let orchestrator = Orchestrator::new_with_blackboard(worker_manager, event_rx, blackboard.clone());
+    let orchestrator = Orchestrator::new_with_blackboard(worker_manager, event_rx, blackboard.clone(), outbound_tx);
     
     let grpc_server = GrpcServer::new(50053, event_tx.clone());
 

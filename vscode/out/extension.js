@@ -39,10 +39,12 @@ const vscode = __importStar(require("vscode"));
 const path = __importStar(require("path"));
 const fs = __importStar(require("fs"));
 const node_1 = require("vscode-languageclient/node");
+const WorkerStatusChangedNotification = new node_1.NotificationType('aunic/workerStatusChanged');
 let client;
 let outputChannel;
 let traceChannel;
 let workersProvider;
+let tasksProvider;
 function getServerPath() {
     const config = vscode.workspace.getConfiguration('aunic');
     const configPath = config.get('serverPath');
@@ -119,6 +121,57 @@ class WorkerItem extends vscode.TreeItem {
         }
     }
 }
+class TasksTreeDataProvider {
+    constructor() {
+        this._onDidChangeTreeData = new vscode.EventEmitter();
+        this.onDidChangeTreeData = this._onDidChangeTreeData.event;
+        this.tasks = new Map();
+    }
+    addTask(traceId, workerId, interaction) {
+        this.tasks.set(traceId, {
+            traceId,
+            workerId,
+            interaction,
+            startTime: new Date()
+        });
+        this._onDidChangeTreeData.fire();
+    }
+    removeTask(traceId) {
+        this.tasks.delete(traceId);
+        this._onDidChangeTreeData.fire();
+    }
+    getTreeItem(element) {
+        return element;
+    }
+    getChildren(element) {
+        if (element) {
+            return Promise.resolve([]);
+        }
+        if (this.tasks.size === 0) {
+            return Promise.resolve([new TaskItem('(No active tasks)', vscode.TreeItemCollapsibleState.None, true)]);
+        }
+        const items = Array.from(this.tasks.values()).map(task => new TaskItem(`${task.interaction} (${task.workerId})`, vscode.TreeItemCollapsibleState.None, false, task.traceId));
+        return Promise.resolve(items);
+    }
+}
+class TaskItem extends vscode.TreeItem {
+    constructor(label, collapsibleState, isEmpty = false, traceId) {
+        super(label, collapsibleState);
+        this.label = label;
+        this.collapsibleState = collapsibleState;
+        this.isEmpty = isEmpty;
+        this.traceId = traceId;
+        if (isEmpty) {
+            this.contextValue = 'empty';
+            this.iconPath = new vscode.ThemeIcon('info');
+        }
+        else {
+            this.contextValue = 'task';
+            this.iconPath = new vscode.ThemeIcon('sync~spin');
+            this.tooltip = `Trace ID: ${traceId}`;
+        }
+    }
+}
 async function fetchWorkers() {
     if (!client) {
         return [];
@@ -138,6 +191,7 @@ async function fetchWorkers() {
     }
 }
 async function activate(context) {
+    var _a;
     outputChannel = vscode.window.createOutputChannel('Aunic LSP Debug');
     traceChannel = vscode.window.createOutputChannel('Aunic LSP Trace');
     context.subscriptions.push(outputChannel, traceChannel);
@@ -148,6 +202,12 @@ async function activate(context) {
         showCollapseAll: false
     });
     context.subscriptions.push(treeView);
+    tasksProvider = new TasksTreeDataProvider();
+    const tasksTreeView = vscode.window.createTreeView('aunicTasks', {
+        treeDataProvider: tasksProvider,
+        showCollapseAll: false
+    });
+    context.subscriptions.push(tasksTreeView);
     const refreshCommand = vscode.commands.registerCommand('aunic.refreshWorkers', async () => {
         const workers = await fetchWorkers();
         workersProvider.refresh(workers);
@@ -163,13 +223,16 @@ async function activate(context) {
         return;
     }
     log(`Using server at: ${serverPath}`);
+    const serverArgs = ((_a = process.env['AUNIC_SERVER_ARGS']) === null || _a === void 0 ? void 0 : _a.split(' ')) || [];
     const serverOptions = {
         run: {
             command: serverPath,
+            args: serverArgs,
             transport: node_1.TransportKind.stdio
         },
         debug: {
             command: serverPath,
+            args: serverArgs,
             transport: node_1.TransportKind.stdio,
             options: {
                 env: { ...process.env, RUST_LOG: 'debug' }
@@ -254,6 +317,33 @@ async function activate(context) {
         log('Starting client...');
         await client.start();
         log('Client started successfully!');
+        // Listen for worker status change notifications
+        client.onNotification(WorkerStatusChangedNotification, (params) => {
+            log(`Received worker status change: ${JSON.stringify(params)}`);
+            // Handle different event types
+            if (params.TaskStarted) {
+                const { trace_id, worker_id, interaction } = params.TaskStarted;
+                log(`Task started: ${trace_id} on ${worker_id}`);
+                tasksProvider.addTask(trace_id, worker_id, interaction);
+            }
+            else if (params.TaskCompleted) {
+                const { trace_id } = params.TaskCompleted;
+                log(`Task completed: ${trace_id}`);
+                tasksProvider.removeTask(trace_id);
+            }
+            else if (params.TaskFailed) {
+                const { trace_id } = params.TaskFailed;
+                log(`Task failed: ${trace_id}`);
+                tasksProvider.removeTask(trace_id);
+            }
+            else {
+                // Refresh workers list for other status changes
+                fetchWorkers().then(workers => {
+                    workersProvider.refresh(workers);
+                });
+            }
+        });
+        log('Notification listener registered');
         vscode.window.showInformationMessage('Aunic started! Hover over any document to see character count.');
     }
     catch (error) {
@@ -263,8 +353,11 @@ async function activate(context) {
     }
 }
 async function deactivate() {
+    log('Deactivating Aunic...');
     if (client) {
+        log('Stopping LSP client...');
         await client.stop();
         client = undefined;
     }
+    log('Aunic deactivated');
 }
