@@ -5,14 +5,13 @@
 aunic/target/*
 aunic/examples/**/vscode/*
 !aunic/examples/**/vscode/src/
-aunic/examples/lsptool/__pycache__/
-aunic/examples/yieldtool/__pycache__/
+aunic/src/pb/*
+aunic/logs/*
+**/__pycache__/
+
 vscode/node_modules
 vscode/out/
 auni-java/target/*
 
 auni-java/logs/*
-aunic/logs/*
 logs/*
-
-aunic/src/pb/*
