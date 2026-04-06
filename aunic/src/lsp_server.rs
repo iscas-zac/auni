@@ -62,6 +62,25 @@ impl LspServer {
         self
     }
 
+    pub fn on_definition<F>(mut self, handler: F) -> Self
+    where
+        F: Fn(&str, Position, &DashMap<String, String>) -> Vec<Location> + Send + 'static,
+    {
+        self.actions.insert("textDocument/definition".to_string(), Box::new(move |params, ctx| {
+            if let Ok(definition_params) = serde_json::from_value::<GotoDefinitionParams>(params) {
+                let uri = definition_params.text_document_position_params.text_document.uri.to_string();
+                let position = definition_params.text_document_position_params.position;
+
+                let locations = handler(&uri, position, &ctx.documents);
+                if !locations.is_empty() {
+                    return serde_json::to_value(locations).ok();
+                }
+            }
+            Some(serde_json::Value::Null)
+        }));
+        self
+    }
+
     pub fn on_action<F>(mut self, action_name: &str, handler: F) -> Self
     where
         F: Fn(serde_json::Value, &ActionContext) -> Option<serde_json::Value> + Send + 'static,
@@ -221,6 +240,8 @@ impl LspServer {
                             break;
                         }
                         method => {
+                            log::info!(target: "aunic::lsp_server", "Received request: {}", method);
+                            
                             let action_name = if method == "workspace/executeCommand" {
                                 req.params.get("command").and_then(|c| c.as_str())
                             } else {
@@ -228,7 +249,11 @@ impl LspServer {
                             };
 
                             if let Some(name) = action_name {
+                                log::info!(target: "aunic::lsp_server", "Looking for handler: {}", name);
+                                
                                 if let Some(handler) = actions.get(name) {
+                                    log::info!(target: "aunic::lsp_server", "Found handler for: {}", name);
+                                    
                                     let ctx = ActionContext {
                                         documents: documents.clone(),
                                     };
@@ -242,17 +267,19 @@ impl LspServer {
                                         req.params.clone()
                                     };
 
-                                    log::info!(target: "aunic::lsp_server", "Received request {} with {:?}", method, params);
+                                    log::info!(target: "aunic::lsp_server", "Executing handler with params: {:?}", params);
 
                                     let result = handler(params, &ctx);
+                                    log::info!(target: "aunic::lsp_server", "Handler result: {:?}", result);
+                                    
                                     let resp = Response {
                                         id: req.id.clone(),
-                                        result,
+                                        result: result.or(Some(serde_json::Value::Null)),
                                         error: None,
                                     };
                                     let _ = connection.sender.send(Message::Response(resp));
                                 } else {
-                                    log::debug!(target: "aunic::lsp_server", "Unhandled request: {}", method);
+                                    log::warn!(target: "aunic::lsp_server", "No handler found for: {}", method);
                                 }
                             }
                         }
@@ -286,7 +313,9 @@ impl LspServer {
     }
 
     fn handle_initialize(connection: &Connection, req: &lsp_server::Request, custom_capabilities: &[String]) {
-        let id = req.id.clone();
+        log::info!(target: "aunic::lsp_server", "Handling initialize request");
+        
+        let id = req.clone().id;
 
         let commands = custom_capabilities.to_vec();
 
@@ -296,6 +325,7 @@ impl LspServer {
                     TextDocumentSyncKind::FULL
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
+                definition_provider: Some(OneOf::Left(true)),
                 execute_command_provider: if !commands.is_empty() {
                     Some(ExecuteCommandOptions {
                         commands,
@@ -315,8 +345,9 @@ impl LspServer {
             error: None,
         };
 
-        log::debug!(target: "aunic::lsp_server", "Sending initialize response");
+        log::info!(target: "aunic::lsp_server", "Sending initialize response");
         let _ = connection.sender.send(Message::Response(resp));
+        log::info!(target: "aunic::lsp_server", "Initialize response sent successfully");
 
         let notification = Notification {
             method: "aunic/connected".to_string(),
@@ -326,6 +357,7 @@ impl LspServer {
             }),
         };
         let _ = connection.sender.send(Message::Notification(notification));
+        log::info!(target: "aunic::lsp_server", "Sent aunic/connected notification");
     }
 
     fn handle_did_open(notif: &Notification, documents: &DashMap<String, String>) {
