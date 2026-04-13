@@ -12,6 +12,8 @@ pub struct ActionContext {
 
 pub type ActionHandler = Box<dyn Fn(serde_json::Value, &ActionContext) -> Option<serde_json::Value> + Send>;
 
+pub type DocumentHighlightHandler = Box<dyn Fn(&str, Position, &DashMap<String, String>) -> Option<Vec<DocumentHighlight>> + Send + 'static>;
+
 pub struct NotificationSender {
     sender: Sender<Message>,
 }
@@ -20,12 +22,30 @@ impl NotificationSender {
     pub fn send(&self, msg: Message) -> Result<(), ()> {
         self.sender.send(msg).map_err(|_| ())
     }
+    
+    pub fn log_message(&self, message: &str, typ: MessageType) -> Result<(), ()> {
+        let params = LogMessageParams {
+            typ,
+            message: message.to_string(),
+        };
+        
+        let notification = Notification {
+            method: "window/logMessage".to_string(),
+            params: serde_json::to_value(params).map_err(|_| ())?,
+        };
+        
+        self.sender.send(Message::Notification(notification)).map_err(|_| ())
+    }
 }
+
+pub type OnStartHandler = Box<dyn Fn(NotificationSender) + Send + 'static>;
 
 pub struct LspServer {
     documents: Arc<DashMap<String, String>>,
     actions: HashMap<String, ActionHandler>,
     custom_capabilities: Vec<String>,
+    document_highlight_handler: Option<DocumentHighlightHandler>,
+    on_start_handler: Option<OnStartHandler>,
 }
 
 impl LspServer {
@@ -34,6 +54,8 @@ impl LspServer {
             documents: Arc::new(DashMap::new()),
             actions: HashMap::new(),
             custom_capabilities: Vec::new(),
+            document_highlight_handler: None,
+            on_start_handler: None,
         }
     }
 
@@ -88,6 +110,22 @@ impl LspServer {
         let full_name = format!("aunic/{}", action_name);
         self.custom_capabilities.push(full_name.clone());
         self.actions.insert(full_name, Box::new(handler));
+        self
+    }
+
+    pub fn on_document_highlight<F>(mut self, handler: F) -> Self
+    where
+        F: Fn(&str, Position, &DashMap<String, String>) -> Option<Vec<DocumentHighlight>> + Send + 'static,
+    {
+        self.document_highlight_handler = Some(Box::new(handler));
+        self
+    }
+
+    pub fn on_start<F>(mut self, handler: F) -> Self
+    where
+        F: Fn(NotificationSender) + Send + 'static,
+    {
+        self.on_start_handler = Some(Box::new(handler));
         self
     }
 
@@ -223,6 +261,13 @@ impl LspServer {
         let documents = self.documents.clone();
         let actions = self.actions;
         let custom_capabilities = self.custom_capabilities;
+        let document_highlight_handler = self.document_highlight_handler;
+        let on_start_handler = self.on_start_handler;
+
+        if let Some(handler) = on_start_handler {
+            let sender = NotificationSender { sender: connection.sender.clone() };
+            handler(sender);
+        }
 
         for msg in &connection.receiver {
             match msg {
@@ -235,6 +280,30 @@ impl LspServer {
                         }
                         "shutdown" => {
                             Self::handle_shutdown(&connection, &req);
+                        }
+                        "textDocument/documentHighlight" => {
+                            if let Some(ref handler) = document_highlight_handler {
+                                if let Ok(highlight_params) = serde_json::from_value::<DocumentHighlightParams>(req.params.clone()) {
+                                    let uri = highlight_params.text_document_position_params.text_document.uri.to_string();
+                                    let position = highlight_params.text_document_position_params.position;
+                                    
+                                    if let Some(highlights) = handler(&uri, position, &documents) {
+                                        let resp = Response {
+                                            id: req.id.clone(),
+                                            result: Some(serde_json::to_value(highlights).unwrap()),
+                                            error: None,
+                                        };
+                                        let _ = connection.sender.send(Message::Response(resp));
+                                    } else {
+                                        let resp = Response {
+                                            id: req.id.clone(),
+                                            result: Some(serde_json::Value::Null),
+                                            error: None,
+                                        };
+                                        let _ = connection.sender.send(Message::Response(resp));
+                                    }
+                                }
+                            }
                         }
                         "exit" => {
                             break;
@@ -326,6 +395,7 @@ impl LspServer {
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
+                document_highlight_provider: Some(OneOf::Left(true)),
                 execute_command_provider: if !commands.is_empty() {
                     Some(ExecuteCommandOptions {
                         commands,
