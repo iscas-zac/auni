@@ -15,14 +15,16 @@ import com.aunic.ResumeTaskCommand;
 import com.aunic.ShutdownCommand;
 import com.aunic.AnalysisOrchestratorGrpc;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 
-public abstract class AunicWorker {
+public class AunicWorker {
     protected final String workerId;
     protected final String host;
     protected final int port;
     protected final WorkerLogger logger;
+    protected final List<TaskHandler> handlers;
     
     private ManagedChannel channel;
     private AnalysisOrchestratorGrpc.AnalysisOrchestratorStub stub;
@@ -34,17 +36,25 @@ public abstract class AunicWorker {
         this.host = host;
         this.port = port;
         this.logger = new WorkerLogger(workerId, logDir);
+        this.handlers = new ArrayList<>();
     }
 
     public AunicWorker(String workerId, int port, String logDir) {
         this(workerId, "127.0.0.1", port, logDir);
     }
 
-    protected abstract String getEngineVersion();
+    public AunicWorker addHandler(TaskHandler handler) {
+        this.handlers.add(handler);
+        return this;
+    }
+
+    protected String getEngineVersion() {
+        return "auni-java-1.0.0";
+    }
     
-    protected abstract int getMaxConcurrentTasks();
-    
-    protected abstract TaskResult handleTask(String traceId, String functionSignature, String projectPath);
+    protected int getMaxConcurrentTasks() {
+        return 1;
+    }
 
     public static class WorkerConfig {
         public String workerId;
@@ -139,18 +149,30 @@ public abstract class AunicWorker {
 
     private void handleStartTask(String traceId, StartTaskCommand cmd) {
         try {
-            TaskResult result = handleTask(traceId, cmd.getFunctionSignature(), cmd.getProjectPath());
-            
-            if (result.isCompleted()) {
-                sendCompleted(traceId, result.getResult());
-            } else if (result.isYielded()) {
-                sendYield(traceId, result.getCurrentFunction(), result.getYieldReason());
-            }
+            String result = dispatchTask(traceId, cmd.getFunctionSignature(), cmd.getProjectPath());
+            sendCompleted(traceId, result);
         } catch (Exception e) {
             logger.error("Task execution failed", e);
             sendLog(WorkerLog.LogLevel.ERROR, "Task failed: " + e.getMessage());
             sendCompleted(traceId, "ERROR: " + e.getMessage());
         }
+    }
+
+    private String dispatchTask(String traceId, String functionSignature, String projectPath) {
+        TaskContext context = new TaskContext(workerId, traceId, logger);
+        
+        for (TaskHandler handler : handlers) {
+            if (handler.canHandle(functionSignature)) {
+                return handler.handle(traceId, functionSignature, projectPath, context);
+            }
+        }
+        
+        return handleTask(traceId, functionSignature, projectPath, context);
+    }
+
+    protected String handleTask(String traceId, String functionSignature, String projectPath, TaskContext context) {
+        context.getLogger().warn("No handler found for function: " + functionSignature);
+        return "UNKNOWN_FUNCTION: " + functionSignature;
     }
 
     private void handleResumeTask(String traceId, ResumeTaskCommand cmd) {
@@ -214,47 +236,5 @@ public abstract class AunicWorker {
 
     public boolean isRunning() {
         return running;
-    }
-
-    public static class TaskResult {
-        private final boolean completed;
-        private final String result;
-        private final String currentFunction;
-        private final String yieldReason;
-
-        private TaskResult(boolean completed, String result, String currentFunction, String yieldReason) {
-            this.completed = completed;
-            this.result = result;
-            this.currentFunction = currentFunction;
-            this.yieldReason = yieldReason;
-        }
-
-        public static TaskResult completed(String result) {
-            return new TaskResult(true, result, null, null);
-        }
-
-        public static TaskResult yielded(String currentFunction, String yieldReason) {
-            return new TaskResult(false, null, currentFunction, yieldReason);
-        }
-
-        public boolean isCompleted() {
-            return completed;
-        }
-
-        public boolean isYielded() {
-            return !completed;
-        }
-
-        public String getResult() {
-            return result;
-        }
-
-        public String getCurrentFunction() {
-            return currentFunction;
-        }
-
-        public String getYieldReason() {
-            return yieldReason;
-        }
     }
 }

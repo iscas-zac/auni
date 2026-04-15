@@ -1,0 +1,84 @@
+plugins {
+    java
+    id("com.google.protobuf") version "0.9.4"
+}
+
+group = "com.aunic"
+version = "0.1.0"
+
+repositories {
+    mavenCentral()
+}
+
+val grpcVersion = "1.58.0"
+val protobufVersion = "3.24.0"
+
+dependencies {
+    implementation("com.google.code.gson:gson:2.8.8")
+    implementation("io.grpc:grpc-netty-shaded:${grpcVersion}")
+    implementation("io.grpc:grpc-protobuf:${grpcVersion}")
+    implementation("io.grpc:grpc-stub:${grpcVersion}")
+    implementation("com.google.protobuf:protobuf-java:${protobufVersion}")
+    implementation("javax.annotation:javax.annotation-api:1.3.2")
+    
+    testImplementation("org.junit.jupiter:junit-jupiter-api:5.8.2")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.8.2")
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+}
+
+protobuf {
+    protoc {
+        artifact = "com.google.protobuf:protoc:${protobufVersion}"
+    }
+    plugins {
+        create("grpc") {
+            artifact = "io.grpc:protoc-gen-grpc-java:${grpcVersion}"
+        }
+    }
+    generateProtoTasks {
+        all().forEach {
+            it.plugins {
+                create("grpc")
+            }
+        }
+    }
+}
+
+sourceSets {
+    main {
+        proto {
+            srcDir("../proto")
+        }
+        java {
+            srcDirs("src/main/java", "build/generated/source/proto/main/grpc", "build/generated/source/proto/main/java")
+        }
+    }
+}
+
+tasks.withType<JavaCompile> {
+    options.encoding = "UTF-8"
+}
+
+tasks.test {
+    useJUnitPlatform()
+}
+
+tasks.register<Jar>("fatJar") {
+    group = "build"
+    description = "Creates a single jar file including all dependencies"
+    manifest {
+        attributes["Main-Class"] = "com.aunic.examples.PingPongWorker"
+    }
+    archiveBaseName.set("aunic-java-all")
+    from(
+        configurations.runtimeClasspath.get().map {
+            if (it.isDirectory) it else zipTree(it)
+        }
+    )
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    with(tasks.jar.get() as CopySpec)
+}

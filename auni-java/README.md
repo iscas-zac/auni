@@ -1,137 +1,149 @@
-# Aunic Java Client
+# Aunic Java Worker
 
-这是一个用于与aunic LSP服务器通信的Java客户端库，支持pingpong消息传输。
+这是一个用于构建 gRPC Worker 的 Java 库，可以与 aunic 编排器进行通信。
 
 ## 项目结构
 
 ```
-java-lib/
-├── pom.xml                                    # Maven配置文件
+auni-java/
+├── build.gradle.kts                          # Gradle 配置文件
+├── settings.gradle.kts                       # Gradle 设置
 ├── src/
 │   └── main/
 │       └── java/
 │           └── com/
 │               └── aunic/
-│                   └── messaging/
-│                       ├── LspClient.java        # LSP客户端核心类
-│                       └── PingPongHandler.java  # PingPong消息处理类
-└── examples/
-    └── PingPongExample.java              # 示例程序
+│                   ├── worker/
+│                   │   ├── AunicWorker.java    # Worker 基类
+│                   │   ├── TaskHandler.java    # 任务处理器接口
+│                   │   ├── TaskContext.java    # 任务上下文
+│                   │   └── WorkerLogger.java   # 日志工具
+│                   └── examples/
+│                       └── PingPongWorker.java # 示例 Worker
 ```
 
 ## 功能特性
 
-- **LSP协议支持**: 实现了标准的LSP协议通信
-- **PingPong消息**: 支持简单的pingpong消息传输
-- **进程通信**: 通过标准输入输出与aunic服务器进行通信
-- **JSON处理**: 使用Gson库进行JSON序列化和反序列化
+- **gRPC 通信**: 使用 gRPC 双向流与编排器通信
+- **TaskHandler 接口**: 简单易用的任务处理器接口
+- **链式处理器**: 支持多个处理器按顺序处理任务
+- **自动日志**: 内置日志轮转和文件记录
 
 ## 构建项目
 
-使用Maven构建项目：
+使用 Gradle 构建项目：
 
 ```bash
-mvn -f java-lib/pom.xml package
+pixi run build-auni-java
 ```
 
-或者使用pixi：
+构建 fatJar（包含所有依赖）：
 
 ```bash
-pixi run build-java
+pixi run fat-auni-java
 ```
 
-## 运行示例程序
+## 快速开始
 
-运行示例程序与aunic服务器进行pingpong通信：
-
-```bash
-mvn -f java-lib/pom.xml exec:java -Dexec.mainClass=com.aunic.messaging.PingPongExample
-```
-
-或者使用pixi：
-
-```bash
-pixi run run-java-example
-```
-
-## 使用示例
+### 1. 创建自定义 Worker
 
 ```java
-import com.aunic.messaging.LspClient;
-import com.aunic.messaging.PingPongHandler;
-import com.google.gson.JsonObject;
+import com.aunic.worker.AunicWorker;
+import com.aunic.worker.TaskHandler;
+import com.aunic.worker.TaskContext;
 
-public class Example {
-    public static void main(String[] args) {
-        try {
-            // 创建LSP客户端，连接到aunic服务器
-            LspClient client = new LspClient(new String[]{"./aunic/target/debug/aunic"});
-            PingPongHandler handler = new PingPongHandler(client);
-            
-            // 发送ping请求
-            JsonObject response = handler.sendPing(1);
-            handler.handlePong(response);
-            
-            // 关闭客户端
-            client.close();
-        } catch (Exception e) {
-            e.printStackTrace();
+public class MyWorker {
+    public static void main(String[] args) throws Exception {
+        AunicWorker.WorkerConfig config = AunicWorker.WorkerConfig.fromArgs(args, "my-worker");
+
+        AunicWorker worker = new AunicWorker(config.workerId, config.port, config.logDir)
+            .addHandler(new MyTaskHandler());
+        
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            worker.shutdown();
+        }));
+
+        worker.start();
+    }
+    
+    static class MyTaskHandler implements TaskHandler {
+        @Override
+        public boolean canHandle(String functionSignature) {
+            return functionSignature.startsWith("myapp.");
+        }
+        
+        @Override
+        public String handle(String traceId, String functionSignature, String projectPath, TaskContext context) {
+            context.logInfo("Handling: " + functionSignature);
+            // 实现你的任务处理逻辑
+            return "result";
         }
     }
 }
 ```
 
+### 2. 运行 Worker
+
+```bash
+pixi run java -cp auni-java/build/libs/aunic-java-all-0.1.0.jar com.example.MyWorker \
+    --port=50051 \
+    --worker-id=my-worker-1 \
+    --log-dir=./logs
+```
+
+## TaskHandler 接口
+
+```java
+public interface TaskHandler {
+    String handle(String traceId, String functionSignature, String projectPath, TaskContext context);
+    
+    default boolean canHandle(String functionSignature) {
+        return true;
+    }
+}
+```
+
+- `canHandle`: 判断是否可以处理该函数签名
+- `handle`: 执行任务并返回结果
+
+## TaskContext
+
+```java
+public class TaskContext {
+    public String getWorkerId();
+    public String getTraceId();
+    public WorkerLogger getLogger();
+    public void logInfo(String message);
+    public void logError(String message);
+    public void logError(String message, Throwable t);
+}
+```
+
+## 命令行参数
+
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `--port=` | gRPC 服务端口 | 50051 |
+| `--host=` | gRPC 服务地址 | 127.0.0.1 |
+| `--worker-id=` | Worker ID | pingpong-java |
+| `--log-dir=` | 日志目录 | ./logs |
+
 ## 依赖项
 
-- Java 17+
-- Maven 3.6+
-- Gson 2.10.1
+- Java 11+
+- Gradle 9.x
+- gRPC 1.58.0
+- Protobuf 3.24.0
 
-## LSP协议
-
-客户端使用标准的LSP协议进行通信：
-
-1. **请求格式**:
-   ```
-   Content-Length: <length>
-   
-   {"jsonrpc":"2.0","id":<id>,"method":"<method>","params":{...}}
-   ```
-
-2. **响应格式**:
-   ```
-   Content-Length: <length>
-   
-   {"jsonrpc":"2.0","id":<id>,"result":{...}}
-   ```
-
-## 支持的消息类型
-
-- **ping**: 发送ping请求，服务器返回pong响应
-- **shutdown**: 关闭服务器
-- **exit**: 退出通知
-
-## 开发
-
-### 添加新的消息类型
-
-1. 在`PingPongHandler.java`中添加新的消息创建方法
-2. 在`LspClient.java`中处理新的消息类型
-3. 在aunic服务器中添加相应的处理逻辑
-
-### 测试
-
-运行测试：
+## 示例: PingPongWorker
 
 ```bash
-mvn -f java-lib/pom.xml test
+pixi run java -cp auni-java/build/libs/aunic-java-all-0.1.0.jar com.aunic.examples.PingPongWorker
 ```
 
-或者使用pixi：
-
-```bash
-pixi run test-java
-```
+支持的函数签名：
+- `ping` - 返回 `pong from Java worker`
+- `echo:<message>` - 返回 `echo: <message>`
 
 ## 许可证
 
