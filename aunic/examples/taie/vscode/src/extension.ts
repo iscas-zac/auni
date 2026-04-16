@@ -267,6 +267,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     });
     context.subscriptions.push(setTaieJarPathCommand);
 
+    const setTaieJarPathAutoCommand = vscode.commands.registerCommand('aunic.setTaieJarPathAuto', async () => {
+        try {
+            const result = await client?.sendRequest<any>('workspace/executeCommand', {
+                command: 'aunic/setTaieJarPathAuto',
+                arguments: []
+            });
+
+            if (result && result.success) {
+                vscode.window.showInformationMessage(result.message);
+            } else {
+                vscode.window.showErrorMessage(result?.message || 'Failed to auto-set JAR path');
+            }
+        } catch (error) {
+            vscode.window.showErrorMessage(`Error auto-setting JAR path: ${error}`);
+        }
+    });
+    context.subscriptions.push(setTaieJarPathAutoCommand);
+
     const analyzeJarCommand = vscode.commands.registerCommand('aunic.analyzeJar', async () => {
         try {
             const result = await client?.sendRequest<any>('workspace/executeCommand', {
@@ -448,6 +466,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         });
         
         log('Notification listener registered');
+        
+        // Auto-set TAIE jar path
+        try {
+            const autoResult = await client?.sendRequest<any>('workspace/executeCommand', {
+                command: 'aunic/setTaieJarPathAuto',
+                arguments: []
+            });
+            if (autoResult && autoResult.success) {
+                log(`Auto-set JAR path: ${autoResult.jarPath}`);
+            }
+        } catch (error) {
+            log(`Failed to auto-set JAR path: ${error}`);
+        }
         
         vscode.window.showInformationMessage('Aunic started! Hover over any document to see character count.');
     } catch (error) {

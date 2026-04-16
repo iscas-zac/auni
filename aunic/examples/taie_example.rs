@@ -91,6 +91,36 @@ fn main() {
                 }
             }
         })
+        .on_action("setTaieJarPathAuto", {
+            let taie_jar_path = taie_jar_path.clone();
+            move |_params: Value, _ctx: &aunic::ActionContext| {
+                let workspace_root = std::env::current_dir()
+                    .unwrap_or_else(|_| Path::new("/home/zhangchi/auni/auni_pixi").to_path_buf());
+                
+                let possible_jars = vec![
+                    workspace_root.join("analyzed_projects").join("Jlama").join("jlama-core").join("target").join("jlama-core-0.9.0-beta.jar"),
+                    Path::new("/home/zhangchi/auni/auni_pixi/analyzed_projects/Jlama/jlama-core/target/jlama-core-0.9.0-beta.jar").to_path_buf(),
+                ];
+                
+                for jar_path in possible_jars {
+                    if jar_path.exists() {
+                        let jar_str = jar_path.to_string_lossy().to_string();
+                        *taie_jar_path.lock().unwrap() = jar_str.clone();
+                        log::info!(target: "aunic::taie", "Auto-set TAIE jar path: {}", jar_str);
+                        return Some(serde_json::json!({
+                            "success": true,
+                            "message": format!("Auto-set TAIE jar path to: {}", jar_str),
+                            "jarPath": jar_str
+                        }));
+                    }
+                }
+                
+                Some(serde_json::json!({
+                    "success": false,
+                    "message": "Could not find jlama-core-0.9.0-beta.jar"
+                }))
+            }
+        })
         .on_action("analyzeJar", {
             let taie_jar_path = taie_jar_path.clone();
             let taie_home = taie_home.clone();
@@ -135,7 +165,14 @@ fn analyze_jar_with_taie(jar_path: &str, taie_home: &str) -> Result<Vec<String>,
         return Err(format!("Tai-e jar not found at: {:?}", taie_jar));
     }
 
+    if !Path::new(jar_path).exists() {
+        return Err(format!("JAR file not found: {}", jar_path));
+    }
+
     let output_file = "/tmp/taie-methods.txt";
+    let java_version = "25";
+
+    log::info!(target: "aunic::taie", "Running Tai-e analysis on: {} with Java {}", jar_path, java_version);
 
     let output = Command::new("pixi")
         .arg("run")
@@ -145,12 +182,17 @@ fn analyze_jar_with_taie(jar_path: &str, taie_home: &str) -> Result<Vec<String>,
         .arg("pascal.taie.analysis.pta.plugin.aunic.MethodLister")
         .arg(jar_path)
         .arg(output_file)
+        .arg(java_version)
         .current_dir(taie_home)
         .output()
         .map_err(|e| format!("Failed to execute java: {}", e))?;
 
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    
+    log::debug!(target: "aunic::taie", "Tai-e stdout: {}", stdout);
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        log::error!(target: "aunic::taie", "Tai-e stderr: {}", stderr);
         return Err(format!("Tai-e analysis failed: {}", stderr));
     }
 

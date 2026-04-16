@@ -11,6 +11,7 @@ build-auni-java = { cmd = "gradle build", cwd = "auni-java" }
 fat-auni-java = { cmd = "gradle fatJar", cwd = "auni-java" }
 run-java-example = "mvn -f java-lib/pom.xml exec:java -Dexec.mainClass=com.aunic.messaging.PingPongExample"
 test-java = "mvn -f java-lib/pom.xml test"
+extract-jre = { cmd = "python scripts/extract_jre.py", cwd = "." }
 
 [dependencies]
 openjdk = ">=25.0.1,<26"
