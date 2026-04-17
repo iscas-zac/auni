@@ -198,6 +198,19 @@ fn main() {
                 }))
             }
         })
+        .on_action("getFileSymbols", {
+            let analyzer = analyzer.clone();
+            move |_params: serde_json::Value, _ctx: &aunic::ActionContext| {
+                log::info!(target: "aunic::lsp_analyze", "getFileSymbols action called");
+                
+                let analyzer = analyzer.lock().unwrap();
+                let files = analyzer.get_file_symbols();
+                
+                Some(serde_json::json!({
+                    "files": files
+                }))
+            }
+        })
         .run();
 }
 

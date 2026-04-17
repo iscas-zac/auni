@@ -9,23 +9,52 @@ import {
     Middleware
 } from 'vscode-languageclient/node';
 
+interface VariableInfo {
+    name: string;
+    line: number;
+    column: number;
+    is_definition: boolean;
+    kind: string;
+}
+
+interface FunctionSymbolInfo {
+    name: string;
+    parameters: string[];
+    variables: VariableInfo[];
+}
+
+interface FileSymbolInfo {
+    uri: string;
+    functions: FunctionSymbolInfo[];
+}
+
+interface FileSymbolsResult {
+    files: FileSymbolInfo[];
+}
+
 let client: LanguageClient | undefined;
 let outputChannel: vscode.OutputChannel;
 let traceChannel: vscode.OutputChannel;
 let analysisProvider: AnalysisTreeDataProvider;
+let symbolsProvider: SymbolsTreeDataProvider;
 let crossFileHighlights: vscode.Disposable | undefined;
+let statusBarItem: vscode.StatusBarItem;
 
 function getServerPath(): string | null {
     const config = vscode.workspace.getConfiguration('aunicLspAnalyze');
     const configPath = config.get<string>('serverPath');
     
+    log(`[getServerPath] Checking config path: ${configPath || 'not set'}`);
+    
     if (configPath && fs.existsSync(configPath)) {
+        log(`[getServerPath] Found server at config path: ${configPath}`);
         return configPath;
     }
     
     const workspaceFolders = vscode.workspace.workspaceFolders;
     if (workspaceFolders) {
         const workspaceRoot = workspaceFolders[0].uri.fsPath;
+        log(`[getServerPath] Workspace root: ${workspaceRoot}`);
         
         const possiblePaths = [
             path.join(workspaceRoot, 'aunic', 'target', 'debug', 'examples', 'lsp_analyze_example'),
@@ -34,7 +63,9 @@ function getServerPath(): string | null {
         ];
         
         for (const p of possiblePaths) {
+            log(`[getServerPath] Checking: ${p}, exists: ${fs.existsSync(p)}`);
             if (fs.existsSync(p)) {
+                log(`[getServerPath] Found server at: ${p}`);
                 return p;
             }
         }
@@ -45,11 +76,14 @@ function getServerPath(): string | null {
     ];
     
     for (const p of absolutePaths) {
+        log(`[getServerPath] Checking absolute path: ${p}, exists: ${fs.existsSync(p)}`);
         if (fs.existsSync(p)) {
+            log(`[getServerPath] Found server at: ${p}`);
             return p;
         }
     }
     
+    log('[getServerPath] No server path found');
     return null;
 }
 
@@ -59,6 +93,27 @@ function log(message: string): void {
         outputChannel.appendLine(`[${timestamp}] ${message}`);
     }
     console.log(message);
+}
+
+async function fetchSymbols(): Promise<FileSymbolInfo[]> {
+    if (!client) {
+        return [];
+    }
+    
+    try {
+        const result = await client.sendRequest<FileSymbolsResult>('workspace/executeCommand', {
+            command: 'aunic/getFileSymbols',
+            arguments: [{}]
+        });
+        
+        if (result && result.files && Array.isArray(result.files)) {
+            return result.files;
+        }
+        return [];
+    } catch (error) {
+        log(`Failed to fetch symbols: ${error}`);
+        return [];
+    }
 }
 
 class AnalysisTreeDataProvider implements vscode.TreeDataProvider<AnalysisItem> {
@@ -112,6 +167,130 @@ class AnalysisItem extends vscode.TreeItem {
     }
 }
 
+class SymbolsTreeDataProvider implements vscode.TreeDataProvider<SymbolItem> {
+    private _onDidChangeTreeData: vscode.EventEmitter<SymbolItem | undefined | null | void> = new vscode.EventEmitter<SymbolItem | undefined | null | void>();
+    readonly onDidChangeTreeData: vscode.Event<SymbolItem | undefined | null | void> = this._onDidChangeTreeData.event;
+    
+    private files: FileSymbolInfo[] = [];
+    
+    refresh(files: FileSymbolInfo[]): void {
+        this.files = files;
+        this._onDidChangeTreeData.fire();
+    }
+    
+    getTreeItem(element: SymbolItem): vscode.TreeItem {
+        return element;
+    }
+    
+    getChildren(element?: SymbolItem): Thenable<SymbolItem[]> {
+        if (!element) {
+            if (this.files.length === 0) {
+                return Promise.resolve([new SymbolItem('(No files analyzed)', vscode.TreeItemCollapsibleState.None, 'empty', undefined, undefined)]);
+            }
+            return Promise.resolve(this.files.map(f => {
+                const fileName = f.uri.split('/').pop() || f.uri;
+                const item = new SymbolItem(fileName, vscode.TreeItemCollapsibleState.Collapsed, 'file', f.uri, undefined);
+                item.tooltip = f.uri;
+                item.description = `${f.functions.length} functions`;
+                return item;
+            }));
+        }
+        
+        if (element.contextValue === 'file' && element.fileUri) {
+            const file = this.files.find(f => f.uri === element.fileUri);
+            if (file) {
+                return Promise.resolve(file.functions.map(func => {
+                    const item = new SymbolItem(func.name, vscode.TreeItemCollapsibleState.Collapsed, 'function', element.fileUri, func.name);
+                    item.description = `(${func.parameters.length} params)`;
+                    item.iconPath = new vscode.ThemeIcon('symbol-function');
+                    return item;
+                }));
+            }
+        }
+        
+        if (element.contextValue === 'function' && element.fileUri && element.funcName) {
+            const file = this.files.find(f => f.uri === element.fileUri);
+            if (file) {
+                const func = file.functions.find(f => f.name === element.funcName);
+                if (func) {
+                    const items: SymbolItem[] = [];
+                    
+                    if (func.parameters.length > 0) {
+                        const paramsItem = new SymbolItem('Parameters', vscode.TreeItemCollapsibleState.Collapsed, 'params', element.fileUri, element.funcName);
+                        paramsItem.iconPath = new vscode.ThemeIcon('list-unordered');
+                        items.push(paramsItem);
+                    }
+                    
+                    const localVars = func.variables.filter(v => v.kind === 'local');
+                    if (localVars.length > 0) {
+                        const varsItem = new SymbolItem('Local Variables', vscode.TreeItemCollapsibleState.Collapsed, 'vars', element.fileUri, element.funcName);
+                        varsItem.iconPath = new vscode.ThemeIcon('symbol-variable');
+                        items.push(varsItem);
+                    }
+                    
+                    return Promise.resolve(items);
+                }
+            }
+        }
+        
+        if (element.contextValue === 'params' && element.fileUri && element.funcName) {
+            const file = this.files.find(f => f.uri === element.fileUri);
+            if (file) {
+                const func = file.functions.find(f => f.name === element.funcName);
+                if (func) {
+                    return Promise.resolve(func.parameters.map(p => {
+                        const item = new SymbolItem(p, vscode.TreeItemCollapsibleState.None, 'param', element.fileUri, element.funcName);
+                        item.iconPath = new vscode.ThemeIcon('symbol-parameter');
+                        return item;
+                    }));
+                }
+            }
+        }
+        
+        if (element.contextValue === 'vars' && element.fileUri && element.funcName) {
+            const file = this.files.find(f => f.uri === element.fileUri);
+            if (file) {
+                const func = file.functions.find(f => f.name === element.funcName);
+                if (func) {
+                    const localVars = func.variables.filter(v => v.kind === 'local');
+                    const uniqueVars = new Map<string, VariableInfo>();
+                    for (const v of localVars) {
+                        if (!uniqueVars.has(v.name)) {
+                            uniqueVars.set(v.name, v);
+                        }
+                    }
+                    return Promise.resolve(Array.from(uniqueVars.values()).map(v => {
+                        const item = new SymbolItem(v.name, vscode.TreeItemCollapsibleState.None, 'var', element.fileUri, element.funcName);
+                        item.iconPath = new vscode.ThemeIcon('symbol-variable');
+                        item.description = `line ${v.line}`;
+                        return item;
+                    }));
+                }
+            }
+        }
+        
+        return Promise.resolve([]);
+    }
+}
+
+class SymbolItem extends vscode.TreeItem {
+    constructor(
+        public readonly label: string,
+        public readonly collapsibleState: vscode.TreeItemCollapsibleState,
+        public readonly contextValue: string,
+        public readonly fileUri?: string,
+        public readonly funcName?: string
+    ) {
+        super(label, collapsibleState);
+        
+        if (contextValue === 'empty') {
+            this.iconPath = new vscode.ThemeIcon('info');
+        } else if (contextValue === 'file') {
+            this.iconPath = new vscode.ThemeIcon('file-code');
+        }
+    }
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     outputChannel = vscode.window.createOutputChannel('Aunic LSP Analyze Debug');
     traceChannel = vscode.window.createOutputChannel('Aunic LSP Analyze Trace');
@@ -119,7 +298,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     context.subscriptions.push(outputChannel, traceChannel);
     
     outputChannel.show(true);
-    log('Activating Aunic LSP Analyze extension...');
+    log('=== Aunic LSP Analyze extension activating ===');
+    log(`Extension path: ${context.extensionPath}`);
+    log(`Workspace folders: ${vscode.workspace.workspaceFolders?.map(f => f.uri.fsPath).join(', ') || 'none'}`);
+    
+    statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+    statusBarItem.text = '$(sync~spin) Aunic LSP Analyze: Activating...';
+    statusBarItem.show();
+    context.subscriptions.push(statusBarItem);
     
     analysisProvider = new AnalysisTreeDataProvider();
     const treeView = vscode.window.createTreeView('aunicLspAnalyzeAnalysis', {
@@ -127,6 +313,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         showCollapseAll: false
     });
     context.subscriptions.push(treeView);
+    log('Registered aunicLspAnalyzeAnalysis TreeView');
+    
+    symbolsProvider = new SymbolsTreeDataProvider();
+    const symbolsTreeView = vscode.window.createTreeView('aunicLspAnalyzeSymbols', {
+        treeDataProvider: symbolsProvider,
+        showCollapseAll: true
+    });
+    context.subscriptions.push(symbolsTreeView);
+    log('Registered aunicLspAnalyzeSymbols TreeView');
     
     const serverPath = getServerPath();
     if (!serverPath) {
@@ -191,6 +386,49 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     await client.start();
     log('LSP client started successfully');
     
+    statusBarItem.text = '$(check) Aunic LSP Analyze: Ready';
+    
+    context.subscriptions.push(
+        vscode.workspace.onDidOpenTextDocument(async (document) => {
+            if (document.languageId === 'rust' && document.uri.scheme === 'file') {
+                const uri = document.uri.toString();
+                log(`Auto-adding Rust file to context: ${uri}`);
+                
+                try {
+                    await client!.sendRequest('workspace/executeCommand', {
+                        command: 'aunic/addFileToContext',
+                        arguments: [{ uri }]
+                    });
+                    
+                    const symbols = await fetchSymbols();
+                    symbolsProvider.refresh(symbols);
+                    statusBarItem.text = `$(check) Aunic LSP Analyze: ${symbols.length} files`;
+                    log(`Auto-added file, total: ${symbols.length} files`);
+                } catch (error) {
+                    log(`Error auto-adding file: ${error}`);
+                }
+            }
+        })
+    );
+    
+    if (vscode.window.activeTextEditor?.document.languageId === 'rust') {
+        const uri = vscode.window.activeTextEditor.document.uri.toString();
+        log(`Active Rust file found, adding to context: ${uri}`);
+        
+        try {
+            await client.sendRequest('workspace/executeCommand', {
+                command: 'aunic/addFileToContext',
+                arguments: [{ uri }]
+            });
+            
+            const symbols = await fetchSymbols();
+            symbolsProvider.refresh(symbols);
+            statusBarItem.text = `$(check) Aunic LSP Analyze: ${symbols.length} files`;
+        } catch (error) {
+            log(`Error adding active file: ${error}`);
+        }
+    }
+    
     context.subscriptions.push(
         vscode.commands.registerCommand('aunicLspAnalyze.addFileToContext', async () => {
             const editor = vscode.window.activeTextEditor;
@@ -209,10 +447,61 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 });
                 log(`Add file result: ${JSON.stringify(result)}`);
                 vscode.window.showInformationMessage(`Added ${editor.document.fileName} to analysis context`);
+                
+                const symbols = await fetchSymbols();
+                symbolsProvider.refresh(symbols);
             } catch (error) {
                 log(`Error adding file: ${error}`);
                 vscode.window.showErrorMessage(`Failed to add file: ${error}`);
             }
+        })
+    );
+    
+    context.subscriptions.push(
+        vscode.commands.registerCommand('aunicLspAnalyze.refreshSymbols', async () => {
+            log('Refreshing symbols...');
+            
+            try {
+                const symbols = await fetchSymbols();
+                symbolsProvider.refresh(symbols);
+                vscode.window.showInformationMessage(`Refreshed: ${symbols.length} files analyzed`);
+                statusBarItem.text = `$(check) Aunic LSP Analyze: ${symbols.length} files`;
+                log(`Symbols refreshed: ${JSON.stringify(symbols, null, 2)}`);
+            } catch (error) {
+                log(`Error refreshing symbols: ${error}`);
+                vscode.window.showErrorMessage(`Failed to refresh symbols: ${error}`);
+            }
+        })
+    );
+    
+    context.subscriptions.push(
+        vscode.commands.registerCommand('aunicLspAnalyze.testPanel', async () => {
+            log('Testing panel...');
+            
+            const testSymbols: FileSymbolInfo[] = [
+                {
+                    uri: 'file:///test/file.rs',
+                    functions: [
+                        {
+                            name: 'main',
+                            parameters: ['args'],
+                            variables: [
+                                { name: 'x', line: 5, column: 8, is_definition: true, kind: 'local' },
+                                { name: 'y', line: 6, column: 8, is_definition: true, kind: 'local' }
+                            ]
+                        },
+                        {
+                            name: 'helper',
+                            parameters: ['input'],
+                            variables: []
+                        }
+                    ]
+                }
+            ];
+            
+            symbolsProvider.refresh(testSymbols);
+            vscode.window.showInformationMessage('Test panel data loaded! Check "Analyzed Files" in Explorer sidebar.');
+            log('Test panel data loaded');
         })
     );
     

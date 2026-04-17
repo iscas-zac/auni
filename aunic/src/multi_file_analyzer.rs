@@ -512,6 +512,93 @@ impl MultiFileAnalyzer {
             .map(|(name, _)| name)
             .collect()
     }
+
+    pub fn get_file_symbols(&self) -> Vec<FileSymbolInfo> {
+        let mut result: Vec<FileSymbolInfo> = Vec::new();
+        
+        for (uri, pf) in &self.parsed {
+            let mut functions: Vec<FunctionSymbolInfo> = Vec::new();
+            
+            for func in &pf.functions {
+                let mut variables: Vec<VariableInfo> = Vec::new();
+                let mut seen_vars: HashSet<(String, usize, usize)> = HashSet::new();
+                
+                for param in &func.parameters {
+                    let key = (param.variable_name.clone(), param.line, param.column);
+                    if !seen_vars.contains(&key) {
+                        variables.push(VariableInfo {
+                            name: param.variable_name.clone(),
+                            line: param.line,
+                            column: param.column,
+                            is_definition: true,
+                            kind: "parameter".to_string(),
+                        });
+                        seen_vars.insert(key);
+                    }
+                }
+                
+                for occ in &pf.all_occurrences {
+                    if occ.variable_id.function_name == func.name {
+                        let key = (occ.variable_id.variable_name.clone(), occ.variable_id.line, occ.variable_id.column);
+                        if !seen_vars.contains(&key) {
+                            let is_param = func.parameters.iter().any(|p| p.variable_name == occ.variable_id.variable_name);
+                            variables.push(VariableInfo {
+                                name: occ.variable_id.variable_name.clone(),
+                                line: occ.variable_id.line,
+                                column: occ.variable_id.column,
+                                is_definition: occ.is_definition,
+                                kind: if is_param { "parameter".to_string() } else { "local".to_string() },
+                            });
+                            seen_vars.insert(key);
+                        }
+                    }
+                }
+                
+                variables.sort_by(|a, b| {
+                    a.line.cmp(&b.line)
+                        .then_with(|| a.column.cmp(&b.column))
+                });
+                
+                functions.push(FunctionSymbolInfo {
+                    name: func.name.clone(),
+                    parameters: func.parameters.iter().map(|p| p.variable_name.clone()).collect(),
+                    variables,
+                });
+            }
+            
+            functions.sort_by(|a, b| a.name.cmp(&b.name));
+            
+            result.push(FileSymbolInfo {
+                uri: uri.clone(),
+                functions,
+            });
+        }
+        
+        result.sort_by(|a, b| a.uri.cmp(&b.uri));
+        result
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileSymbolInfo {
+    pub uri: String,
+    pub functions: Vec<FunctionSymbolInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FunctionSymbolInfo {
+    pub name: String,
+    pub parameters: Vec<String>,
+    pub variables: Vec<VariableInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VariableInfo {
+    pub name: String,
+    pub line: usize,
+    pub column: usize,
+    pub is_definition: bool,
+    pub kind: String,
 }
 
 struct FuncVisitor {

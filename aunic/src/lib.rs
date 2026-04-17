@@ -18,7 +18,7 @@ pub use lsp_server::NotificationSender;
 pub use location::{FileId, FilePosition, TextRange, TextPosition, LocationBuilder};
 pub use rust_analyzer::{RustFunctionParser, FunctionInfo, FunctionParameter, parse_function, parse_all_functions, parse_function_by_name};
 pub use cross_function_analyzer::{CrossFunctionAnalyzer, FunctionAnalysis, AliasInfo, analyze_cross_function};
-pub use multi_file_analyzer::{MultiFileAnalyzer, VariableId, VariableOccurrence};
+pub use multi_file_analyzer::{MultiFileAnalyzer, VariableId, VariableOccurrence, FileSymbolInfo, FunctionSymbolInfo, VariableInfo};
 
 pub mod pb {
     include!("pb/aunic.rs");
