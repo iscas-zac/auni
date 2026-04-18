@@ -5,6 +5,7 @@ use tokio::sync::{mpsc, oneshot, broadcast};
 
 use crate::worker_manager::WorkerManager;
 use crate::pb::OrchestrationMessage;
+use crate::graph::{Graph, NodeId, Edge, Relation, Confidence, Provenance, NodeType};
 
 pub enum OrchestrationEvent {
     WorkerConnected {
@@ -26,8 +27,41 @@ pub enum OrchestrationEvent {
         trace_id: String,
         target_function: String,
     },
+    EdgeDiscovered {
+        from_node: String,
+        to_node: String,
+        relation: Relation,
+        confidence: Confidence,
+        provenance: Provenance,
+    },
+    NodeDiscovered {
+        node_type: NodeType,
+        node_name: String,
+    },
+    GraphQuery {
+        query_type: GraphQueryType,
+        reply_to: oneshot::Sender<GraphQueryResult>,
+    },
     Shutdown,
 }
+
+#[derive(Debug, Clone)]
+pub enum GraphQueryType {
+    AllNodes,
+    NodeById { id: NodeId },
+    Successors { node_id: NodeId },
+    Predecessors { node_id: NodeId },
+    NodesByType { node_type: NodeType },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub enum GraphQueryResult {
+    Nodes { nodes: Vec<crate::graph::Node> },
+    Edges { edges: Vec<Edge> },
+    NodeIds { ids: Vec<NodeId> },
+    Empty,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum OutboundEvent {
     WorkerConnected { worker_id: String },
@@ -36,6 +70,8 @@ pub enum OutboundEvent {
     TaskStarted { worker_id: String, trace_id: String, interaction: String },
     TaskCompleted { worker_id: String, trace_id: String, result: String },
     TaskFailed { worker_id: String, trace_id: String, error: String },
+    EdgeDiscovered { from_node: String, to_node: String, relation: String },
+    GraphUpdated { node_count: usize, edge_count: usize },
 }
 
 
@@ -115,6 +151,8 @@ pub struct Orchestrator {
     tasks: DashMap<String, TaskState>,
     pending_tasks_by_worker: DashMap<String, Vec<String>>,
     outbound_tx: broadcast::Sender<OutboundEvent>,
+    graph: Arc<Graph>,
+    node_name_to_id: DashMap<String, NodeId>,
 }
 
 impl Orchestrator {
@@ -127,6 +165,8 @@ impl Orchestrator {
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
             outbound_tx,
+            graph: Arc::new(Graph::new()),
+            node_name_to_id: DashMap::new(),
         }
     }
 
@@ -139,6 +179,8 @@ impl Orchestrator {
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
             outbound_tx,
+            graph: Arc::new(Graph::new()),
+            node_name_to_id: DashMap::new(),
         }
     }
 
@@ -151,6 +193,8 @@ impl Orchestrator {
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
             outbound_tx,
+            graph: Arc::new(Graph::new()),
+            node_name_to_id: DashMap::new(),
         }
     }
 
@@ -199,6 +243,18 @@ impl Orchestrator {
                 OrchestrationEvent::ResumeTask { worker_id, trace_id, target_function } => {
                     log::info!(target: "aunic::orchestrator", "[TASK:{}] [RESUME] Resuming task on worker {} -> {}", trace_id, worker_id, target_function);
                     self.handle_resume_task(&worker_id, &trace_id, &target_function).await;
+                }
+                OrchestrationEvent::EdgeDiscovered { from_node, to_node, relation, confidence, provenance } => {
+                    log::info!(target: "aunic::orchestrator", "[GRAPH] Edge discovered: {} -> {} ({:?})", from_node, to_node, relation);
+                    self.handle_edge_discovered(from_node, to_node, relation, confidence, provenance).await;
+                }
+                OrchestrationEvent::NodeDiscovered { node_type, node_name } => {
+                    log::info!(target: "aunic::orchestrator", "[GRAPH] Node discovered: {} ({:?})", node_name, node_type);
+                    self.handle_node_discovered(node_type, node_name).await;
+                }
+                OrchestrationEvent::GraphQuery { query_type, reply_to } => {
+                    log::info!(target: "aunic::orchestrator", "[GRAPH] Query received: {:?}", query_type);
+                    self.handle_graph_query(query_type, reply_to).await;
                 }
                 OrchestrationEvent::Shutdown => {
                     log::info!(target: "aunic::orchestrator", "[ORCHESTRATOR] Shutdown requested");
@@ -545,5 +601,100 @@ impl Orchestrator {
         } else {
             log::error!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:error] Worker channel not found for resume: {}", trace_id, worker_id);
         }
+    }
+
+    async fn handle_node_discovered(
+        &self,
+        node_type: NodeType,
+        node_name: String,
+    ) {
+        if !self.node_name_to_id.contains_key(&node_name) {
+            let node_id = self.graph.create_node(node_type.clone(), node_name.clone());
+            self.node_name_to_id.insert(node_name.clone(), node_id);
+            
+            log::info!(target: "aunic::orchestrator", "[GRAPH] Created node: {} (id: {:?})", node_name, node_id);
+            
+            let _ = self.outbound_tx.send(OutboundEvent::GraphUpdated {
+                node_count: self.graph.node_count(),
+                edge_count: self.graph.edge_count(),
+            });
+        }
+    }
+
+    async fn handle_edge_discovered(
+        &self,
+        from_node: String,
+        to_node: String,
+        relation: Relation,
+        confidence: Confidence,
+        provenance: Provenance,
+    ) {
+        let from_id = if let Some(id) = self.node_name_to_id.get(&from_node) {
+            *id
+        } else {
+            let id = self.graph.create_node(NodeType::new("unknown"), from_node.clone());
+            self.node_name_to_id.insert(from_node.clone(), id);
+            id
+        };
+
+        let to_id = if let Some(id) = self.node_name_to_id.get(&to_node) {
+            *id
+        } else {
+            let id = self.graph.create_node(NodeType::new("unknown"), to_node.clone());
+            self.node_name_to_id.insert(to_node.clone(), id);
+            id
+        };
+
+        self.graph.create_edge(from_id, to_id, relation, confidence, provenance.clone());
+        
+        log::info!(target: "aunic::orchestrator", "[GRAPH] Created edge: {} -> {}", from_node, to_node);
+        
+        let _ = self.outbound_tx.send(OutboundEvent::EdgeDiscovered {
+            from_node,
+            to_node,
+            relation: provenance.tool_name,
+        });
+        
+        let _ = self.outbound_tx.send(OutboundEvent::GraphUpdated {
+            node_count: self.graph.node_count(),
+            edge_count: self.graph.edge_count(),
+        });
+    }
+
+    async fn handle_graph_query(
+        &self,
+        query_type: GraphQueryType,
+        reply_to: oneshot::Sender<GraphQueryResult>,
+    ) {
+        let result = match query_type {
+            GraphQueryType::AllNodes => {
+                GraphQueryResult::Nodes {
+                    nodes: self.graph.all_nodes(),
+                }
+            }
+            GraphQueryType::NodeById { id } => {
+                match self.graph.get_node(id) {
+                    Some(node) => GraphQueryResult::Nodes { nodes: vec![node] },
+                    None => GraphQueryResult::Empty,
+                }
+            }
+            GraphQueryType::Successors { node_id } => {
+                GraphQueryResult::NodeIds {
+                    ids: self.graph.successors(node_id),
+                }
+            }
+            GraphQueryType::Predecessors { node_id } => {
+                GraphQueryResult::NodeIds {
+                    ids: self.graph.predecessors(node_id),
+                }
+            }
+            GraphQueryType::NodesByType { node_type } => {
+                GraphQueryResult::Nodes {
+                    nodes: self.graph.find_nodes_by_type(&node_type),
+                }
+            }
+        };
+        
+        let _ = reply_to.send(result);
     }
 }

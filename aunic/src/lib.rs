@@ -7,11 +7,12 @@ pub mod location;
 pub mod rust_analyzer;
 pub mod cross_function_analyzer;
 pub mod multi_file_analyzer;
+pub mod graph;
 
 pub use grpc_server::GrpcServer;
 pub use logger::init_logger;
 pub use worker_manager::{WorkerManager, ToolConfig, InteractionConfig, WorkerInfo, WorkerStatus};
-pub use orchestrator::{Orchestrator, OrchestrationEvent, GlobalBlackboard, OutboundEvent};
+pub use orchestrator::{Orchestrator, OrchestrationEvent, GlobalBlackboard, OutboundEvent, GraphQueryType, GraphQueryResult};
 pub use lsp_server::LspServer;
 pub use lsp_server::ActionContext;
 pub use lsp_server::NotificationSender;
@@ -19,6 +20,7 @@ pub use location::{FileId, FilePosition, TextRange, TextPosition, LocationBuilde
 pub use rust_analyzer::{RustFunctionParser, FunctionInfo, FunctionParameter, parse_function, parse_all_functions, parse_function_by_name};
 pub use cross_function_analyzer::{CrossFunctionAnalyzer, FunctionAnalysis, AliasInfo, analyze_cross_function};
 pub use multi_file_analyzer::{MultiFileAnalyzer, VariableId, VariableOccurrence, FileSymbolInfo, FunctionSymbolInfo, VariableInfo};
+pub use graph::{Graph, Node, NodeId, NodeType, Edge, EdgeId, Relation, Confidence, Provenance};
 
 pub mod pb {
     include!("pb/aunic.rs");

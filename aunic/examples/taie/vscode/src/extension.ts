@@ -21,6 +21,7 @@ let outputChannel: vscode.OutputChannel;
 let traceChannel: vscode.OutputChannel;
 let workersProvider: WorkersTreeDataProvider;
 let tasksProvider: TasksTreeDataProvider;
+let functionsProvider: FunctionsTreeDataProvider;
 
 function getServerPath(): string | null {
     const config = vscode.workspace.getConfiguration('aunic');
@@ -188,6 +189,119 @@ class TaskItem extends vscode.TreeItem {
     }
 }
 
+interface FunctionCallInfo {
+    functionName: string;
+    callers: string[];
+    callees: string[];
+}
+
+class FunctionsTreeDataProvider implements vscode.TreeDataProvider<FunctionItem> {
+    private _onDidChangeTreeData: vscode.EventEmitter<FunctionItem | undefined | null | void> = new vscode.EventEmitter<FunctionItem | undefined | null | void>();
+    readonly onDidChangeTreeData: vscode.Event<FunctionItem | undefined | null | void> = this._onDidChangeTreeData.event;
+    
+    private functions: string[] = [];
+    private expandedFunctions: Map<string, FunctionCallInfo> = new Map();
+    
+    refresh(functions: string[]): void {
+        this.functions = functions;
+        this.expandedFunctions.clear();
+        this._onDidChangeTreeData.fire();
+    }
+    
+    isExpanded(functionName: string): boolean {
+        return this.expandedFunctions.has(functionName);
+    }
+    
+    expandFunction(functionName: string, callInfo: FunctionCallInfo): void {
+        this.expandedFunctions.set(functionName, callInfo);
+        this._onDidChangeTreeData.fire();
+    }
+    
+    collapseFunction(functionName: string): void {
+        this.expandedFunctions.delete(functionName);
+        this._onDidChangeTreeData.fire();
+    }
+    
+    getTreeItem(element: FunctionItem): vscode.TreeItem {
+        return element;
+    }
+    
+    getChildren(element?: FunctionItem): Thenable<FunctionItem[]> {
+        if (!element) {
+            if (this.functions.length === 0) {
+                return Promise.resolve([new FunctionItem('(No functions available)', vscode.TreeItemCollapsibleState.None, true)]);
+            }
+            
+            return Promise.resolve(this.functions.map(f => {
+                const isExpanded = this.expandedFunctions.has(f);
+                return new FunctionItem(
+                    f,
+                    isExpanded ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed,
+                    false,
+                    f
+                );
+            }));
+        }
+        
+        if (element.functionName && this.expandedFunctions.has(element.functionName)) {
+            const callInfo = this.expandedFunctions.get(element.functionName)!;
+            const items: FunctionItem[] = [];
+            
+            if (callInfo.callers.length > 0) {
+                items.push(new FunctionItem('── Callers ──', vscode.TreeItemCollapsibleState.None, true, undefined, 'header'));
+                callInfo.callers.forEach(caller => {
+                    items.push(new FunctionItem(`  ↑ ${caller}`, vscode.TreeItemCollapsibleState.None, false, caller, 'caller'));
+                });
+            }
+            
+            if (callInfo.callees.length > 0) {
+                items.push(new FunctionItem('── Callees ──', vscode.TreeItemCollapsibleState.None, true, undefined, 'header'));
+                callInfo.callees.forEach(callee => {
+                    items.push(new FunctionItem(`  ↓ ${callee}`, vscode.TreeItemCollapsibleState.None, false, callee, 'callee'));
+                });
+            }
+            
+            if (items.length === 0) {
+                items.push(new FunctionItem('  (No call information)', vscode.TreeItemCollapsibleState.None, true));
+            }
+            
+            return Promise.resolve(items);
+        }
+        
+        return Promise.resolve([]);
+    }
+}
+
+class FunctionItem extends vscode.TreeItem {
+    constructor(
+        public readonly label: string,
+        public readonly collapsibleState: vscode.TreeItemCollapsibleState,
+        public readonly isEmpty: boolean = false,
+        public readonly functionName?: string,
+        public readonly contextValue?: string
+    ) {
+        super(label, collapsibleState);
+        
+        if (isEmpty) {
+            this.contextValue = contextValue || 'empty';
+            this.iconPath = new vscode.ThemeIcon('info');
+        } else if (contextValue === 'header') {
+            this.contextValue = 'header';
+            this.iconPath = new vscode.ThemeIcon('symbol-keyword');
+        } else if (contextValue === 'caller') {
+            this.contextValue = 'caller';
+            this.iconPath = new vscode.ThemeIcon('arrow-up');
+        } else if (contextValue === 'callee') {
+            this.contextValue = 'callee';
+            this.iconPath = new vscode.ThemeIcon('arrow-down');
+        } else {
+            this.contextValue = 'function';
+            this.iconPath = new vscode.ThemeIcon('symbol-method');
+            this.tooltip = `Function: ${functionName}`;
+        }
+    }
+}
+
 async function fetchWorkers(): Promise<string[]> {
     if (!client) {
         return [];
@@ -229,6 +343,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         showCollapseAll: false
     });
     context.subscriptions.push(tasksTreeView);
+    
+    functionsProvider = new FunctionsTreeDataProvider();
+    const functionsTreeView = vscode.window.createTreeView('aunicFunctions', {
+        treeDataProvider: functionsProvider,
+        showCollapseAll: true
+    });
+    context.subscriptions.push(functionsTreeView);
     
     const refreshCommand = vscode.commands.registerCommand('aunic.refreshWorkers', async () => {
         const workers = await fetchWorkers();
@@ -314,6 +435,83 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         }
     });
     context.subscriptions.push(analyzeJarCommand);
+    
+    const analyzeCallGraphCommand = vscode.commands.registerCommand('aunic.analyzeCallGraph', async () => {
+        try {
+            vscode.window.withProgress({
+                location: vscode.ProgressLocation.Notification,
+                title: "Fetching all functions...",
+                cancellable: false
+            }, async (progress) => {
+                progress.report({ increment: 0, message: "Listing methods..." });
+                
+                const functionsResult = await client?.sendRequest<any>('workspace/executeCommand', {
+                    command: 'aunic/getAllFunctions',
+                    arguments: []
+                });
+                
+                if (functionsResult && functionsResult.success) {
+                    const functions = functionsResult.functions || [];
+                    functionsProvider.refresh(functions);
+                    vscode.window.showInformationMessage(
+                        `Found ${functions.length} functions. Click a function to analyze its calls.`
+                    );
+                } else {
+                    vscode.window.showErrorMessage(functionsResult?.message || 'Failed to fetch functions');
+                }
+            });
+        } catch (error) {
+            vscode.window.showErrorMessage(`Error fetching functions: ${error}`);
+        }
+    });
+    context.subscriptions.push(analyzeCallGraphCommand);
+    
+    const functionItemClickCommand = vscode.commands.registerCommand('aunic.functionItemClick', async (item: FunctionItem) => {
+        if (!item.functionName || item.isEmpty) {
+            return;
+        }
+        
+        if (functionsProvider.isExpanded(item.functionName)) {
+            functionsProvider.collapseFunction(item.functionName);
+            return;
+        }
+        
+        try {
+            vscode.window.withProgress({
+                location: vscode.ProgressLocation.Notification,
+                title: `Analyzing calls for: ${item.functionName}`,
+                cancellable: false
+            }, async (progress) => {
+                progress.report({ increment: 0, message: "Analyzing method calls..." });
+                
+                const result = await client?.sendRequest<any>('workspace/executeCommand', {
+                    command: 'aunic/analyzeMethodCalls',
+                    arguments: [{ methodSignature: item.functionName }]
+                });
+                
+                if (result && result.success) {
+                    progress.report({ increment: 50, message: "Updating view..." });
+                    
+                    const callees = result.callees || [];
+                    const callInfo: FunctionCallInfo = {
+                        functionName: result.methodSignature,
+                        callers: [],
+                        callees: callees
+                    };
+                    
+                    functionsProvider.expandFunction(item.functionName!, callInfo);
+                    vscode.window.showInformationMessage(
+                        `Found ${callees.length} callees for method.`
+                    );
+                } else {
+                    vscode.window.showErrorMessage(result?.message || 'Failed to analyze method calls');
+                }
+            });
+        } catch (error) {
+            vscode.window.showErrorMessage(`Error analyzing method calls: ${error}`);
+        }
+    });
+    context.subscriptions.push(functionItemClickCommand);
     
     log('=== Aunic extension is activating ===');
     vscode.window.showInformationMessage('Aunic is activating...');
