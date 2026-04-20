@@ -284,6 +284,16 @@ impl Graph {
         }
     }
 
+    pub fn update_node_name(&self, id: NodeId, new_name: &str) -> bool {
+        if let Some(mut node) = self.nodes.get(&id).map(|n| n.clone()) {
+            node.name = new_name.to_string();
+            self.nodes.insert(id, node);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn remove_node(&self, id: NodeId) -> Option<Node> {
         if let Some((_, node)) = self.nodes.remove(&id) {
             if let Some((_, edge_ids)) = self.outgoing_edges.remove(&id) {

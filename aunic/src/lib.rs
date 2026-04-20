@@ -8,6 +8,8 @@ pub mod rust_analyzer;
 pub mod cross_function_analyzer;
 pub mod multi_file_analyzer;
 pub mod graph;
+pub mod treesitter;
+pub mod analysis_task;
 
 pub use grpc_server::GrpcServer;
 pub use logger::init_logger;
@@ -21,6 +23,8 @@ pub use rust_analyzer::{RustFunctionParser, FunctionInfo, FunctionParameter, par
 pub use cross_function_analyzer::{CrossFunctionAnalyzer, FunctionAnalysis, AliasInfo, analyze_cross_function};
 pub use multi_file_analyzer::{MultiFileAnalyzer, VariableId, VariableOccurrence, FileSymbolInfo, FunctionSymbolInfo, VariableInfo};
 pub use graph::{Graph, Node, NodeId, NodeType, Edge, EdgeId, Relation, Confidence, Provenance};
+pub use treesitter::{JavaSourceAnalyzer, JavaMethodInfo, JavaClassInfo, JavaFieldInfo, SourceAnalyzer, JavaSourceAnalysisTask};
+pub use analysis_task::{AnalysisTask, AnalysisResult, NodeIndex, NodeMatcher, DefaultNodeMatcher, AnalysisTaskRunner, AnalysisTaskConfig, TaskType, NodeMatchResult, MatchConfidence, load_task_config_from_toml};
 
 pub mod pb {
     include!("pb/aunic.rs");

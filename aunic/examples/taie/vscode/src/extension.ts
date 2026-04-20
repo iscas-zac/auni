@@ -21,7 +21,7 @@ let outputChannel: vscode.OutputChannel;
 let traceChannel: vscode.OutputChannel;
 let workersProvider: WorkersTreeDataProvider;
 let tasksProvider: TasksTreeDataProvider;
-let functionsProvider: FunctionsTreeDataProvider;
+let unifiedMethodsProvider: UnifiedMethodsTreeDataProvider;
 
 function getServerPath(): string | null {
     const config = vscode.workspace.getConfiguration('aunic');
@@ -189,80 +189,108 @@ class TaskItem extends vscode.TreeItem {
     }
 }
 
-interface FunctionCallInfo {
-    functionName: string;
-    callers: string[];
-    callees: string[];
+interface MethodNodeInfo {
+    name: string;
+    source: 'bytecode' | 'source';
+    file?: string;
+    full_signature?: string;
+    has_source_location?: boolean;
 }
 
-class FunctionsTreeDataProvider implements vscode.TreeDataProvider<FunctionItem> {
-    private _onDidChangeTreeData: vscode.EventEmitter<FunctionItem | undefined | null | void> = new vscode.EventEmitter<FunctionItem | undefined | null | void>();
-    readonly onDidChangeTreeData: vscode.Event<FunctionItem | undefined | null | void> = this._onDidChangeTreeData.event;
+class UnifiedMethodsTreeDataProvider implements vscode.TreeDataProvider<UnifiedMethodItem> {
+    private _onDidChangeTreeData: vscode.EventEmitter<UnifiedMethodItem | undefined | null | void> = new vscode.EventEmitter<UnifiedMethodItem | undefined | null | void>();
+    readonly onDidChangeTreeData: vscode.Event<UnifiedMethodItem | undefined | null | void> = this._onDidChangeTreeData.event;
     
-    private functions: string[] = [];
-    private expandedFunctions: Map<string, FunctionCallInfo> = new Map();
+    private methods: MethodNodeInfo[] = [];
+    private methodsByName: Map<string, MethodNodeInfo[]> = new Map();
+    private expandedMethods: Map<string, { callers: string[], callees: string[] }> = new Map();
     
-    refresh(functions: string[]): void {
-        this.functions = functions;
-        this.expandedFunctions.clear();
+    refresh(methods: MethodNodeInfo[]): void {
+        this.methods = methods;
+        this.methodsByName.clear();
+        this.expandedMethods.clear();
+        
+        for (const method of methods) {
+            if (!this.methodsByName.has(method.name)) {
+                this.methodsByName.set(method.name, []);
+            }
+            this.methodsByName.get(method.name)!.push(method);
+        }
+        
         this._onDidChangeTreeData.fire();
     }
     
-    isExpanded(functionName: string): boolean {
-        return this.expandedFunctions.has(functionName);
+    isExpanded(methodName: string): boolean {
+        return this.expandedMethods.has(methodName);
     }
     
-    expandFunction(functionName: string, callInfo: FunctionCallInfo): void {
-        this.expandedFunctions.set(functionName, callInfo);
+    expandFunction(methodName: string, callInfo: { callers: string[], callees: string[] }): void {
+        this.expandedMethods.set(methodName, callInfo);
         this._onDidChangeTreeData.fire();
     }
     
-    collapseFunction(functionName: string): void {
-        this.expandedFunctions.delete(functionName);
+    collapseFunction(methodName: string): void {
+        this.expandedMethods.delete(methodName);
         this._onDidChangeTreeData.fire();
     }
     
-    getTreeItem(element: FunctionItem): vscode.TreeItem {
+    getTreeItem(element: UnifiedMethodItem): vscode.TreeItem {
         return element;
     }
     
-    getChildren(element?: FunctionItem): Thenable<FunctionItem[]> {
+    getChildren(element?: UnifiedMethodItem): Thenable<UnifiedMethodItem[]> {
         if (!element) {
-            if (this.functions.length === 0) {
-                return Promise.resolve([new FunctionItem('(No functions available)', vscode.TreeItemCollapsibleState.None, true)]);
+            if (this.methods.length === 0) {
+                return Promise.resolve([new UnifiedMethodItem('(No methods available)', vscode.TreeItemCollapsibleState.None, true)]);
             }
             
-            return Promise.resolve(this.functions.map(f => {
-                const isExpanded = this.expandedFunctions.has(f);
-                return new FunctionItem(
-                    f,
+            const items: UnifiedMethodItem[] = [];
+            for (const [name, methodInfos] of this.methodsByName) {
+                const isExpanded = this.expandedMethods.has(name);
+                const sourceTypes = methodInfos.map(m => m.source);
+                const hasSource = sourceTypes.includes('source');
+                const hasBytecode = sourceTypes.includes('bytecode');
+                
+                let label = name;
+                if (hasSource && hasBytecode) {
+                    label = `${name} (source+bytecode)`;
+                } else if (hasSource) {
+                    label = `${name} (source)`;
+                } else {
+                    label = `${name} (bytecode)`;
+                }
+                
+                items.push(new UnifiedMethodItem(
+                    label,
                     isExpanded ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed,
                     false,
-                    f
-                );
-            }));
+                    name,
+                    'method'
+                ));
+            }
+            return Promise.resolve(items);
         }
         
-        if (element.functionName && this.expandedFunctions.has(element.functionName)) {
-            const callInfo = this.expandedFunctions.get(element.functionName)!;
-            const items: FunctionItem[] = [];
+        if (element.methodName && this.expandedMethods.has(element.methodName)) {
+            const callInfo = this.expandedMethods.get(element.methodName)!;
+            const items: UnifiedMethodItem[] = [];
             
             if (callInfo.callers.length > 0) {
-                items.push(new FunctionItem('── Callers ──', vscode.TreeItemCollapsibleState.None, true, undefined, 'header'));
+                items.push(new UnifiedMethodItem('── Callers ──', vscode.TreeItemCollapsibleState.None, true, undefined, 'header'));
                 callInfo.callers.forEach(caller => {
-                    items.push(new FunctionItem(`  ↑ ${caller}`, vscode.TreeItemCollapsibleState.None, false, caller, 'caller'));
+                    items.push(new UnifiedMethodItem(`  ↑ ${caller}`, vscode.TreeItemCollapsibleState.None, false, caller, 'caller'));
                 });
             }
             
             if (callInfo.callees.length > 0) {
-                items.push(new FunctionItem('── Callees ──', vscode.TreeItemCollapsibleState.None, true, undefined, 'header'));
+                items.push(new UnifiedMethodItem('── Callees ──', vscode.TreeItemCollapsibleState.None, true, undefined, 'header'));
                 callInfo.callees.forEach(callee => {
-                    items.push(new FunctionItem(`  ↓ ${callee}`, vscode.TreeItemCollapsibleState.None, false, callee, 'callee'));
+                    items.push(new UnifiedMethodItem(`  ↓ ${callee}`, vscode.TreeItemCollapsibleState.None, false, callee, 'callee'));
                 });
             }
             
             if (items.length === 0) {
-                items.push(new FunctionItem('  (No call information)', vscode.TreeItemCollapsibleState.None, true));
+                items.push(new UnifiedMethodItem('  (No call information)', vscode.TreeItemCollapsibleState.None, true));
             }
             
             return Promise.resolve(items);
@@ -272,12 +300,12 @@ class FunctionsTreeDataProvider implements vscode.TreeDataProvider<FunctionItem>
     }
 }
 
-class FunctionItem extends vscode.TreeItem {
+class UnifiedMethodItem extends vscode.TreeItem {
     constructor(
         public readonly label: string,
         public readonly collapsibleState: vscode.TreeItemCollapsibleState,
         public readonly isEmpty: boolean = false,
-        public readonly functionName?: string,
+        public readonly methodName?: string,
         public readonly contextValue?: string
     ) {
         super(label, collapsibleState);
@@ -295,9 +323,14 @@ class FunctionItem extends vscode.TreeItem {
             this.contextValue = 'callee';
             this.iconPath = new vscode.ThemeIcon('arrow-down');
         } else {
-            this.contextValue = 'function';
+            this.contextValue = 'method';
             this.iconPath = new vscode.ThemeIcon('symbol-method');
-            this.tooltip = `Function: ${functionName}`;
+            this.tooltip = `Method: ${methodName}`;
+            this.command = {
+                command: 'aunic.methodItemClick',
+                title: 'Expand/Collapse Method',
+                arguments: [this]
+            };
         }
     }
 }
@@ -322,6 +355,13 @@ async function fetchWorkers(): Promise<string[]> {
     }
 }
 
+interface JavaMethodInfo {
+    signature: string;
+    full_signature: string;
+    package: string;
+    file: string;
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     outputChannel = vscode.window.createOutputChannel('Aunic LSP Debug');
     traceChannel = vscode.window.createOutputChannel('Aunic LSP Trace');
@@ -344,12 +384,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     });
     context.subscriptions.push(tasksTreeView);
     
-    functionsProvider = new FunctionsTreeDataProvider();
-    const functionsTreeView = vscode.window.createTreeView('aunicFunctions', {
-        treeDataProvider: functionsProvider,
+    unifiedMethodsProvider = new UnifiedMethodsTreeDataProvider();
+    const unifiedMethodsTreeView = vscode.window.createTreeView('aunicFunctions', {
+        treeDataProvider: unifiedMethodsProvider,
         showCollapseAll: true
     });
-    context.subscriptions.push(functionsTreeView);
+    context.subscriptions.push(unifiedMethodsTreeView);
     
     const refreshCommand = vscode.commands.registerCommand('aunic.refreshWorkers', async () => {
         const workers = await fetchWorkers();
@@ -358,150 +398,135 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     });
     context.subscriptions.push(refreshCommand);
 
-    const setTaieJarPathCommand = vscode.commands.registerCommand('aunic.setTaieJarPath', async () => {
-        const jarPath = await vscode.window.showInputBox({
-            prompt: 'Enter the path to the JAR file to analyze',
-            placeHolder: '/path/to/example.jar'
-        });
-
-        if (jarPath) {
-            if (!fs.existsSync(jarPath)) {
-                vscode.window.showErrorMessage(`JAR file not found: ${jarPath}`);
-                return;
-            }
-
-            try {
+    const analyzeJarCommand = vscode.commands.registerCommand('aunic.analyzeJar', async () => {
+        try {
+            vscode.window.withProgress({
+                location: vscode.ProgressLocation.Notification,
+                title: "Analyzing JAR...",
+                cancellable: false
+            }, async (progress) => {
+                progress.report({ increment: 0, message: "Auto-setting JAR path and analyzing..." });
+                
                 const result = await client?.sendRequest<any>('workspace/executeCommand', {
-                    command: 'aunic/setTaieJarPath',
-                    arguments: [{ jarPath }]
+                    command: 'aunic/analyzeJar',
+                    arguments: []
                 });
 
                 if (result && result.success) {
-                    vscode.window.showInformationMessage(result.message);
+                    const functions = result.functions || [];
+                    progress.report({ increment: 80, message: "Updating methods view..." });
+                    
+                    // Use all_methods from the graph if available, otherwise fall back to functions
+                    const allMethods = result.all_methods || [];
+                    const methodInfos = allMethods.length > 0 
+                        ? allMethods.map((m: any) => ({
+                            name: m.name,
+                            source: m.has_source ? 'source' as const : 'bytecode' as const
+                          }))
+                        : functions.map((f: string) => ({
+                            name: f,
+                            source: 'bytecode' as const
+                          }));
+                    
+                    unifiedMethodsProvider.refresh(methodInfos);
+                    
+                    vscode.window.showInformationMessage(`Analyzed JAR successfully. Found ${functions.length} methods, ${allMethods.length > 0 ? allMethods.length : functions.length} total in graph.`);
                 } else {
-                    vscode.window.showErrorMessage(result?.message || 'Failed to set JAR path');
+                    vscode.window.showErrorMessage(result?.message || 'Failed to analyze JAR');
                 }
-            } catch (error) {
-                vscode.window.showErrorMessage(`Error setting JAR path: ${error}`);
-            }
-        }
-    });
-    context.subscriptions.push(setTaieJarPathCommand);
-
-    const setTaieJarPathAutoCommand = vscode.commands.registerCommand('aunic.setTaieJarPathAuto', async () => {
-        try {
-            const result = await client?.sendRequest<any>('workspace/executeCommand', {
-                command: 'aunic/setTaieJarPathAuto',
-                arguments: []
             });
-
-            if (result && result.success) {
-                vscode.window.showInformationMessage(result.message);
-            } else {
-                vscode.window.showErrorMessage(result?.message || 'Failed to auto-set JAR path');
-            }
-        } catch (error) {
-            vscode.window.showErrorMessage(`Error auto-setting JAR path: ${error}`);
-        }
-    });
-    context.subscriptions.push(setTaieJarPathAutoCommand);
-
-    const analyzeJarCommand = vscode.commands.registerCommand('aunic.analyzeJar', async () => {
-        try {
-            const result = await client?.sendRequest<any>('workspace/executeCommand', {
-                command: 'aunic/analyzeJar',
-                arguments: []
-            });
-
-            if (result && result.success) {
-                const functions = result.functions || [];
-                if (functions.length > 0) {
-                    const functionsText = functions.join('\n');
-                    const outputChannel = vscode.window.createOutputChannel('TAIE Analysis');
-                    outputChannel.appendLine('=== TAIE JAR Analysis Results ===');
-                    outputChannel.appendLine(`Found ${functions.length} functions:`);
-                    outputChannel.appendLine('');
-                    outputChannel.appendLine(functionsText);
-                    outputChannel.show();
-                    vscode.window.showInformationMessage(`Analyzed JAR successfully. Found ${functions.length} functions.`);
-                } else {
-                    vscode.window.showInformationMessage('No functions found in the JAR.');
-                }
-            } else {
-                vscode.window.showErrorMessage(result?.message || 'Failed to analyze JAR');
-            }
         } catch (error) {
             vscode.window.showErrorMessage(`Error analyzing JAR: ${error}`);
         }
     });
     context.subscriptions.push(analyzeJarCommand);
     
-    const analyzeCallGraphCommand = vscode.commands.registerCommand('aunic.analyzeCallGraph', async () => {
+    const analyzeJavaSourcesCommand = vscode.commands.registerCommand('aunic.analyzeJavaSources', async () => {
         try {
             vscode.window.withProgress({
                 location: vscode.ProgressLocation.Notification,
-                title: "Fetching all functions...",
+                title: "Analyzing Java sources...",
                 cancellable: false
             }, async (progress) => {
-                progress.report({ increment: 0, message: "Listing methods..." });
+                progress.report({ increment: 0, message: "Setting source root and analyzing..." });
                 
-                const functionsResult = await client?.sendRequest<any>('workspace/executeCommand', {
-                    command: 'aunic/getAllFunctions',
+                const result = await client?.sendRequest<any>('workspace/executeCommand', {
+                    command: 'aunic/setAndAnalyzeJavaSources',
                     arguments: []
                 });
                 
-                if (functionsResult && functionsResult.success) {
-                    const functions = functionsResult.functions || [];
-                    functionsProvider.refresh(functions);
+                if (result && result.success) {
+                    progress.report({ increment: 80, message: "Updating methods view..." });
+                    
+                    // Use all_methods from the graph if available, otherwise fall back to methods
+                    const allMethods = result.result?.all_methods || [];
+                    const sourceMethods = result.result?.methods || [];
+                    
+                    const methodInfos = allMethods.length > 0
+                        ? allMethods.map((m: any) => ({
+                            name: m.name,
+                            source: m.has_source ? 'source' as const : 'bytecode' as const,
+                            file: m.has_source ? undefined : undefined,
+                            full_signature: m.name
+                          }))
+                        : sourceMethods.map((m: any) => ({
+                            name: m.full_signature || m.original_signature || 'unknown',
+                            source: 'source' as const,
+                            file: m.file,
+                            full_signature: m.full_signature
+                          }));
+                    
+                    unifiedMethodsProvider.refresh(methodInfos);
+                    
                     vscode.window.showInformationMessage(
-                        `Found ${functions.length} functions. Click a function to analyze its calls.`
+                        `Analyzed ${result.result?.files_analyzed || 0} files, ${result.result?.methods_mapped || 0} methods mapped, ${allMethods.length > 0 ? allMethods.length : sourceMethods.length} total in graph`
                     );
                 } else {
-                    vscode.window.showErrorMessage(functionsResult?.message || 'Failed to fetch functions');
+                    vscode.window.showErrorMessage(result?.message || 'Failed to analyze Java sources');
                 }
             });
         } catch (error) {
-            vscode.window.showErrorMessage(`Error fetching functions: ${error}`);
+            vscode.window.showErrorMessage(`Error analyzing Java sources: ${error}`);
         }
     });
-    context.subscriptions.push(analyzeCallGraphCommand);
+    context.subscriptions.push(analyzeJavaSourcesCommand);
     
-    const functionItemClickCommand = vscode.commands.registerCommand('aunic.functionItemClick', async (item: FunctionItem) => {
-        if (!item.functionName || item.isEmpty) {
+    const methodItemClickCommand = vscode.commands.registerCommand('aunic.methodItemClick', async (item: UnifiedMethodItem) => {
+        if (!item.methodName || item.isEmpty) {
             return;
         }
         
-        if (functionsProvider.isExpanded(item.functionName)) {
-            functionsProvider.collapseFunction(item.functionName);
+        if (unifiedMethodsProvider.isExpanded(item.methodName)) {
+            unifiedMethodsProvider.collapseFunction(item.methodName);
             return;
         }
         
         try {
             vscode.window.withProgress({
                 location: vscode.ProgressLocation.Notification,
-                title: `Analyzing calls for: ${item.functionName}`,
+                title: `Analyzing calls for: ${item.methodName}`,
                 cancellable: false
             }, async (progress) => {
                 progress.report({ increment: 0, message: "Analyzing method calls..." });
                 
                 const result = await client?.sendRequest<any>('workspace/executeCommand', {
                     command: 'aunic/analyzeMethodCalls',
-                    arguments: [{ methodSignature: item.functionName }]
+                    arguments: [{ methodSignature: item.methodName }]
                 });
                 
                 if (result && result.success) {
                     progress.report({ increment: 50, message: "Updating view..." });
                     
                     const callees = result.callees || [];
-                    const callInfo: FunctionCallInfo = {
-                        functionName: result.methodSignature,
-                        callers: [],
+                    const callers = result.callers || [];
+                    const callInfo = {
+                        callers: callers,
                         callees: callees
                     };
                     
-                    functionsProvider.expandFunction(item.functionName!, callInfo);
+                    unifiedMethodsProvider.expandFunction(item.methodName!, callInfo);
                     vscode.window.showInformationMessage(
-                        `Found ${callees.length} callees for method.`
+                        `Found ${callers.length} callers and ${callees.length} callees for method.`
                     );
                 } else {
                     vscode.window.showErrorMessage(result?.message || 'Failed to analyze method calls');
@@ -511,7 +536,118 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             vscode.window.showErrorMessage(`Error analyzing method calls: ${error}`);
         }
     });
-    context.subscriptions.push(functionItemClickCommand);
+    context.subscriptions.push(methodItemClickCommand);
+    
+    const inspectNodeCommand = vscode.commands.registerCommand('aunic.inspectNode', async (item: UnifiedMethodItem) => {
+        if (!item.methodName || item.isEmpty) {
+            return;
+        }
+        
+        try {
+            vscode.window.withProgress({
+                location: vscode.ProgressLocation.Notification,
+                title: `Inspecting node: ${item.methodName}`,
+                cancellable: false
+            }, async (progress) => {
+                progress.report({ increment: 0, message: "Fetching node information..." });
+                
+                const nodeInfoResult = await client?.sendRequest<any>('workspace/executeCommand', {
+                    command: 'aunic/getNodeInfo',
+                    arguments: [{ nodeName: item.methodName }]
+                });
+                
+                if (!nodeInfoResult || !nodeInfoResult.success) {
+                    vscode.window.showErrorMessage(nodeInfoResult?.message || 'Failed to get node info');
+                    return;
+                }
+                
+                progress.report({ increment: 50, message: "Fetching edge information..." });
+                
+                const edgesResult = await client?.sendRequest<any>('workspace/executeCommand', {
+                    command: 'aunic/getNodeEdges',
+                    arguments: [{ nodeName: item.methodName }]
+                });
+                
+                const nodeInfo = nodeInfoResult.node;
+                const incoming = edgesResult?.incoming || [];
+                const outgoing = edgesResult?.outgoing || [];
+                
+                let content = `# Node Inspection: ${item.methodName}\n\n`;
+                content += `## Node Information\n\n`;
+                content += `- **Name**: ${nodeInfo.name}\n`;
+                content += `- **Type**: ${nodeInfo.node_type}\n`;
+                content += `- **Has Source Location**: ${nodeInfo.has_source_location}\n`;
+                
+                if (nodeInfo.source_location) {
+                    content += `- **Source Location**:\n`;
+                    content += `  - File ID: ${nodeInfo.source_location.file_id}\n`;
+                    content += `  - Start Offset: ${nodeInfo.source_location.start_offset}\n`;
+                    content += `  - End Offset: ${nodeInfo.source_location.end_offset}\n`;
+                }
+                
+                content += `\n## Incoming Edges (${incoming.length})\n\n`;
+                if (incoming.length > 0) {
+                    content += `| From | To | Relation | Confidence |\n`;
+                    content += `|------|----|----------|------------|\n`;
+                    for (const edge of incoming) {
+                        content += `| ${edge.from} | ${edge.to} | ${edge.relation} | ${edge.confidence} |\n`;
+                    }
+                } else {
+                    content += `*(No incoming edges)*\n`;
+                }
+                
+                content += `\n## Outgoing Edges (${outgoing.length})\n\n`;
+                if (outgoing.length > 0) {
+                    content += `| From | To | Relation | Confidence |\n`;
+                    content += `|------|----|----------|------------|\n`;
+                    for (const edge of outgoing) {
+                        content += `| ${edge.from} | ${edge.to} | ${edge.relation} | ${edge.confidence} |\n`;
+                    }
+                } else {
+                    content += `*(No outgoing edges)*\n`;
+                }
+                
+                const panel = vscode.window.createWebviewPanel(
+                    'aunicNodeInspector',
+                    `Node Inspector: ${item.methodName}`,
+                    vscode.ViewColumn.Two,
+                    {
+                        enableScripts: true
+                    }
+                );
+                
+                const htmlContent = `
+                    <!DOCTYPE html>
+                    <html>
+                    <head>
+                        <meta charset="UTF-8">
+                        <style>
+                            body { font-family: var(--vscode-font-family); padding: 20px; }
+                            h1 { color: var(--vscode-foreground); font-size: 1.5em; }
+                            h2 { color: var(--vscode-foreground); font-size: 1.2em; margin-top: 20px; }
+                            table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+                            th, td { border: 1px solid var(--vscode-panel-border); padding: 8px; text-align: left; }
+                            th { background-color: var(--vscode-editor-background); font-weight: bold; }
+                            tr:nth-child(even) { background-color: var(--vscode-list-hoverBackground); }
+                            ul { list-style-type: none; padding-left: 0; }
+                            li { padding: 5px 0; }
+                            .must { color: #4ec9b0; }
+                            .may { color: #dcdcaa; }
+                        </style>
+                    </head>
+                    <body>
+                        ${content.replace(/\n/g, '<br>').replace(/\|/g, '|')}
+                    </body>
+                    </html>
+                `;
+                
+                panel.webview.html = htmlContent;
+            });
+        } catch (error) {
+            vscode.window.showErrorMessage(`Error inspecting node: ${error}`);
+        }
+    });
+    context.subscriptions.push(inspectNodeCommand);
     
     log('=== Aunic extension is activating ===');
     vscode.window.showInformationMessage('Aunic is activating...');
@@ -665,20 +801,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         
         log('Notification listener registered');
         
-        // Auto-set TAIE jar path
-        try {
-            const autoResult = await client?.sendRequest<any>('workspace/executeCommand', {
-                command: 'aunic/setTaieJarPathAuto',
-                arguments: []
-            });
-            if (autoResult && autoResult.success) {
-                log(`Auto-set JAR path: ${autoResult.jarPath}`);
-            }
-        } catch (error) {
-            log(`Failed to auto-set JAR path: ${error}`);
-        }
-        
-        vscode.window.showInformationMessage('Aunic started! Hover over any document to see character count.');
+        vscode.window.showInformationMessage('Aunic started! Click "Analyze JAR" or "Analyze Java Sources" to begin.');
     } catch (error) {
         log(`Failed to start client: ${error}`);
         vscode.window.showErrorMessage(`Failed to start Aunic: ${error}`);
