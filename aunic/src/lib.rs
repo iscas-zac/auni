@@ -18,6 +18,7 @@ pub use orchestrator::{Orchestrator, OrchestrationEvent, GlobalBlackboard, Outbo
 pub use lsp_server::LspServer;
 pub use lsp_server::ActionContext;
 pub use lsp_server::NotificationSender;
+pub use lsp_server::{ToolDescriptor, ToolType, InteractionDescriptor, TaskInfo};
 pub use location::{FileId, FilePosition, TextRange, TextPosition, LocationBuilder};
 pub use rust_analyzer::{RustFunctionParser, FunctionInfo, FunctionParameter, parse_function, parse_all_functions, parse_function_by_name};
 pub use cross_function_analyzer::{CrossFunctionAnalyzer, FunctionAnalysis, AliasInfo, analyze_cross_function};

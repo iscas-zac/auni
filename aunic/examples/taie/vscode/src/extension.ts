@@ -69,13 +69,21 @@ function log(message: string): void {
     console.log(message);
 }
 
+interface ToolDescriptor {
+    name: string;
+    version: string;
+    status: string;
+    tool_type: string;
+    interactions: { name: string; description: string }[];
+}
+
 class WorkersTreeDataProvider implements vscode.TreeDataProvider<WorkerItem> {
     private _onDidChangeTreeData: vscode.EventEmitter<WorkerItem | undefined | null | void> = new vscode.EventEmitter<WorkerItem | undefined | null | void>();
     readonly onDidChangeTreeData: vscode.Event<WorkerItem | undefined | null | void> = this._onDidChangeTreeData.event;
     
-    private workers: string[] = [];
+    private workers: ToolDescriptor[] = [];
     
-    refresh(workers: string[]): void {
+    refresh(workers: ToolDescriptor[]): void {
         this.workers = workers;
         this._onDidChangeTreeData.fire();
     }
@@ -85,15 +93,45 @@ class WorkersTreeDataProvider implements vscode.TreeDataProvider<WorkerItem> {
     }
     
     getChildren(element?: WorkerItem): Thenable<WorkerItem[]> {
-        if (element) {
-            return Promise.resolve([]);
+        if (!element) {
+            if (this.workers.length === 0) {
+                return Promise.resolve([new WorkerItem('(No workers available)', vscode.TreeItemCollapsibleState.None, 'empty')]);
+            }
+            return Promise.resolve(this.workers.map(w => new WorkerItem(
+                w.name,
+                vscode.TreeItemCollapsibleState.Collapsed,
+                'worker',
+                w.status,
+                w
+            )));
         }
         
-        if (this.workers.length === 0) {
-            return Promise.resolve([new WorkerItem('(No workers available)', vscode.TreeItemCollapsibleState.None, true)]);
+        if (element.contextValue === 'worker' && element.workerInfo) {
+            const info = element.workerInfo;
+            const items: WorkerItem[] = [
+                new WorkerItem(`Version: ${info.version}`, vscode.TreeItemCollapsibleState.None, 'detail'),
+                new WorkerItem(`Status: ${info.status}`, vscode.TreeItemCollapsibleState.None, 'detail', info.status),
+                new WorkerItem(`Type: ${info.tool_type}`, vscode.TreeItemCollapsibleState.None, 'detail'),
+            ];
+            
+            if (info.interactions.length > 0) {
+                items.push(new WorkerItem(`Interactions:`, vscode.TreeItemCollapsibleState.Collapsed, 'interactions', undefined, info));
+            } else {
+                items.push(new WorkerItem(`Interactions: (none)`, vscode.TreeItemCollapsibleState.None, 'detail'));
+            }
+            
+            return Promise.resolve(items);
         }
         
-        return Promise.resolve(this.workers.map(w => new WorkerItem(w, vscode.TreeItemCollapsibleState.None)));
+        if (element.contextValue === 'interactions' && element.workerInfo) {
+            return Promise.resolve(
+                element.workerInfo.interactions.map(
+                    i => new WorkerItem(`${i.name} - ${i.description}`, vscode.TreeItemCollapsibleState.None, 'interaction')
+                )
+            );
+        }
+        
+        return Promise.resolve([]);
     }
 }
 
@@ -101,16 +139,27 @@ class WorkerItem extends vscode.TreeItem {
     constructor(
         public readonly label: string,
         public readonly collapsibleState: vscode.TreeItemCollapsibleState,
-        public readonly isEmpty: boolean = false
+        public readonly contextValue: string,
+        public readonly status?: string,
+        public readonly workerInfo?: ToolDescriptor
     ) {
         super(label, collapsibleState);
         
-        if (isEmpty) {
-            this.contextValue = 'empty';
+        if (contextValue === 'empty') {
             this.iconPath = new vscode.ThemeIcon('info');
-        } else {
-            this.contextValue = 'worker';
-            this.iconPath = new vscode.ThemeIcon('server');
+        } else if (contextValue === 'worker') {
+            if (status === 'Online') {
+                this.iconPath = new vscode.ThemeIcon('check', new vscode.ThemeColor('charts.green'));
+            } else {
+                this.iconPath = new vscode.ThemeIcon('circle-slash', new vscode.ThemeColor('charts.red'));
+            }
+            this.description = status;
+        } else if (contextValue === 'detail') {
+            this.iconPath = new vscode.ThemeIcon('symbol-text');
+        } else if (contextValue === 'interactions') {
+            this.iconPath = new vscode.ThemeIcon('list-unordered');
+        } else if (contextValue === 'interaction') {
+            this.iconPath = new vscode.ThemeIcon('debug-step-into');
         }
     }
 }
@@ -335,7 +384,7 @@ class UnifiedMethodItem extends vscode.TreeItem {
     }
 }
 
-async function fetchWorkers(): Promise<string[]> {
+async function fetchWorkers(): Promise<ToolDescriptor[]> {
     if (!client) {
         return [];
     }
@@ -373,7 +422,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     workersProvider = new WorkersTreeDataProvider();
     const treeView = vscode.window.createTreeView('aunicWorkers', {
         treeDataProvider: workersProvider,
-        showCollapseAll: false
+        showCollapseAll: true
     });
     context.subscriptions.push(treeView);
     

@@ -1,4 +1,4 @@
-use aunic::{LspServer, NotificationSender, Graph, NodeType, Relation, Confidence, Provenance, JavaSourceAnalysisTask, FileId, AnalysisTask, NodeIndex};
+use aunic::{LspServer, NotificationSender, Graph, NodeType, Relation, Confidence, Provenance, JavaSourceAnalysisTask, FileId, AnalysisTask, ToolDescriptor, ToolType};
 use log::{Level, Metadata, Record};
 use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::Value;
@@ -76,11 +76,12 @@ fn main() {
     let node_name_to_id = Arc::new(Mutex::new(std::collections::HashMap::new()));
 
     LspServer::new()
+        .register_tool(ToolDescriptor::new("taie", "0.5.4", ToolType::Inline))
         .on_start(|sender| {
             set_logger_sender(sender);
             log::info!(target: "aunic::taie", "TAIE LSP server started");
         })
-        .on_action("analyzeJar", {
+        .on_action_with_desc("analyzeJar", "Analyze JAR file with Tai-e", {
             let taie_jar_path = taie_jar_path.clone();
             let taie_home = taie_home.clone();
             let call_graph = call_graph.clone();
@@ -170,7 +171,7 @@ fn main() {
                 }
             }
         })
-        .on_action("analyzeMethodCalls", {
+        .on_action_with_desc("analyzeMethodCalls", "Analyze method call graph", {
             let taie_jar_path = taie_jar_path.clone();
             let taie_home = taie_home.clone();
             let call_graph = call_graph.clone();
@@ -239,7 +240,7 @@ fn main() {
                 }
             }
         })
-        .on_action("getFunctionCalls", {
+        .on_action_with_desc("getFunctionCalls", "Get function calls", {
             let call_graph = call_graph.clone();
             let node_name_to_id = node_name_to_id.clone();
             move |params: Value, _ctx: &aunic::ActionContext| {
@@ -278,7 +279,7 @@ fn main() {
                 }
             }
         })
-        .on_action("setAndAnalyzeJavaSources", {
+        .on_action_with_desc("setAndAnalyzeJavaSources", "Set source root and analyze", {
             let java_source_root = java_source_root.clone();
             let java_package_prefix = java_package_prefix.clone();
             let call_graph = call_graph.clone();
@@ -318,7 +319,7 @@ fn main() {
                 }
             }
         })
-        .on_action("setJavaSourceRoot", {
+        .on_action_with_desc("setJavaSourceRoot", "Set Java source root directory", {
             let java_source_root = java_source_root.clone();
             move |params: Value, _ctx: &aunic::ActionContext| {
                 if let Some(root_path) = params.get("sourceRoot").and_then(|p| p.as_str()) {
@@ -344,7 +345,7 @@ fn main() {
                 }
             }
         })
-        .on_action("setJavaSourceRootAuto", {
+        .on_action_with_desc("setJavaSourceRootAuto", "Auto-detect Java source root", {
             let java_source_root = java_source_root.clone();
             move |_params: Value, _ctx: &aunic::ActionContext| {
                 let default_root = PathBuf::from("/home/zhangchi/auni/auni_pixi/analyzed_projects/Jlama/jlama-core/src/main/java");
@@ -363,7 +364,7 @@ fn main() {
                 }
             }
         })
-        .on_action("analyzeJavaSources", {
+        .on_action_with_desc("analyzeJavaSources", "Analyze Java source files", {
             let java_source_root = java_source_root.clone();
             let java_package_prefix = java_package_prefix.clone();
             let call_graph = call_graph.clone();
@@ -397,7 +398,7 @@ fn main() {
                 }
             }
         })
-        .on_action("getAllMethods", {
+        .on_action_with_desc("getAllMethods", "Get all analyzed methods", {
             let call_graph = call_graph.clone();
             move |_params: Value, _ctx: &aunic::ActionContext| {
                 let graph = call_graph.lock().unwrap();
@@ -424,7 +425,7 @@ fn main() {
                 }))
             }
         })
-        .on_action("getNodeInfo", {
+        .on_action_with_desc("getNodeInfo", "Get node information", {
             let call_graph = call_graph.clone();
             let node_name_to_id = node_name_to_id.clone();
             move |params: Value, _ctx: &aunic::ActionContext| {
@@ -483,7 +484,7 @@ fn main() {
                 }
             }
         })
-        .on_action("getNodeEdges", {
+        .on_action_with_desc("getNodeEdges", "Get node edges", {
             let call_graph = call_graph.clone();
             let node_name_to_id = node_name_to_id.clone();
             move |params: Value, _ctx: &aunic::ActionContext| {
@@ -549,7 +550,7 @@ fn main() {
                 }
             }
         })
-        .on_action("getSourceMethodMapping", {
+        .on_action_with_desc("getSourceMethodMapping", "Get source-to-method mapping", {
             let call_graph = call_graph.clone();
             let node_name_to_id = node_name_to_id.clone();
             move |_params: Value, _ctx: &aunic::ActionContext| {

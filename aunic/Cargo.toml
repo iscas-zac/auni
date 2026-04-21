@@ -22,6 +22,7 @@ tonic = "0.12"
 prost = "0.13"
 prost-types = "0.13"
 dashmap = "6.1.0"
+uuid = { version = "1", features = ["v4"] }
 # Rust AST parsing
 syn = { version = "2.0", features = ["full", "parsing", "extra-traits", "visit"] }
 proc-macro2 = { version = "1.0", features = ["span-locations"] }

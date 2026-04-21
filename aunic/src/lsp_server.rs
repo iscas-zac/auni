@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::collections::HashMap;
 use crossbeam_channel::Sender;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 pub struct ActionContext {
     pub documents: Arc<DashMap<String, String>>,
@@ -13,6 +15,115 @@ pub struct ActionContext {
 pub type ActionHandler = Box<dyn Fn(serde_json::Value, &ActionContext) -> Option<serde_json::Value> + Send>;
 
 pub type DocumentHighlightHandler = Box<dyn Fn(&str, Position, &DashMap<String, String>) -> Option<Vec<DocumentHighlight>> + Send + 'static>;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub enum ToolType {
+    External,
+    Builtin,
+    Inline,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct InteractionDescriptor {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ToolDescriptor {
+    pub name: String,
+    pub version: String,
+    pub status: String,
+    pub tool_type: ToolType,
+    #[serde(default)]
+    pub interactions: Vec<InteractionDescriptor>,
+}
+
+impl ToolDescriptor {
+    pub fn new(name: &str, version: &str, tool_type: ToolType) -> Self {
+        Self {
+            name: name.to_string(),
+            version: version.to_string(),
+            status: "Online".to_string(),
+            tool_type,
+            interactions: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TaskInfo {
+    pub trace_id: String,
+    pub worker_id: String,
+    pub interaction: String,
+    pub start_time: u64,
+}
+
+struct ToolRegistry {
+    tools: Vec<ToolDescriptor>,
+}
+
+impl ToolRegistry {
+    fn new() -> Self {
+        Self { tools: Vec::new() }
+    }
+
+    fn register(&mut self, tool: ToolDescriptor) {
+        if let Some(existing) = self.tools.iter_mut().find(|t| t.name == tool.name) {
+            for interaction in tool.interactions {
+                if !existing.interactions.iter().any(|i| i.name == interaction.name) {
+                    existing.interactions.push(interaction);
+                }
+            }
+        } else {
+            self.tools.push(tool);
+        }
+    }
+
+    fn add_interaction(&mut self, tool_name: &str, interaction: InteractionDescriptor) {
+        if let Some(tool) = self.tools.iter_mut().find(|t| t.name == tool_name) {
+            if !tool.interactions.iter().any(|i| i.name == interaction.name) {
+                tool.interactions.push(interaction);
+            }
+        }
+    }
+
+    fn list_workers(&self) -> Vec<ToolDescriptor> {
+        self.tools.clone()
+    }
+}
+
+struct TaskTracker {
+    tasks: DashMap<String, TaskInfo>,
+}
+
+impl TaskTracker {
+    fn new() -> Self {
+        Self { tasks: DashMap::new() }
+    }
+
+    fn start_task(&self, trace_id: String, worker_id: String, interaction: String) -> TaskInfo {
+        let info = TaskInfo {
+            trace_id: trace_id.clone(),
+            worker_id,
+            interaction,
+            start_time: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+        };
+        self.tasks.insert(trace_id, info.clone());
+        info
+    }
+
+    fn complete_task(&self, trace_id: &str) -> Option<TaskInfo> {
+        self.tasks.remove(trace_id).map(|(k, v)| v)
+    }
+
+    fn list_active_tasks(&self) -> Vec<TaskInfo> {
+        self.tasks.iter().map(|r| r.value().clone()).collect()
+    }
+}
 
 pub struct NotificationSender {
     sender: Sender<Message>,
@@ -46,6 +157,10 @@ pub struct LspServer {
     custom_capabilities: Vec<String>,
     document_highlight_handler: Option<DocumentHighlightHandler>,
     on_start_handler: Option<OnStartHandler>,
+    tool_registry: Arc<Mutex<ToolRegistry>>,
+    task_tracker: Arc<TaskTracker>,
+    action_to_tool: HashMap<String, String>,
+    current_tool: Option<String>,
 }
 
 impl LspServer {
@@ -56,7 +171,21 @@ impl LspServer {
             custom_capabilities: Vec::new(),
             document_highlight_handler: None,
             on_start_handler: None,
+            tool_registry: Arc::new(Mutex::new(ToolRegistry::new())),
+            task_tracker: Arc::new(TaskTracker::new()),
+            action_to_tool: HashMap::new(),
+            current_tool: None,
         }
+    }
+
+    pub fn register_tool(mut self, tool: ToolDescriptor) -> Self {
+        let tool_name = tool.name.clone();
+        {
+            let mut registry = self.tool_registry.lock().unwrap();
+            registry.register(tool);
+        }
+        self.current_tool = Some(tool_name);
+        self
     }
 
     pub fn on_hover<F>(mut self, handler: F) -> Self
@@ -103,13 +232,39 @@ impl LspServer {
         self
     }
 
-    pub fn on_action<F>(mut self, action_name: &str, handler: F) -> Self
+    pub fn on_action<F>(self, action_name: &str, handler: F) -> Self
+    where
+        F: Fn(serde_json::Value, &ActionContext) -> Option<serde_json::Value> + Send + 'static,
+    {
+        self.on_action_inner(action_name, "", handler)
+    }
+
+    pub fn on_action_with_desc<F>(self, action_name: &str, description: &str, handler: F) -> Self
+    where
+        F: Fn(serde_json::Value, &ActionContext) -> Option<serde_json::Value> + Send + 'static,
+    {
+        self.on_action_inner(action_name, description, handler)
+    }
+
+    fn on_action_inner<F>(mut self, action_name: &str, description: &str, handler: F) -> Self
     where
         F: Fn(serde_json::Value, &ActionContext) -> Option<serde_json::Value> + Send + 'static,
     {
         let full_name = format!("aunic/{}", action_name);
-        self.custom_capabilities.push(full_name.clone());
-        self.actions.insert(full_name, Box::new(handler));
+        if !self.custom_capabilities.contains(&full_name) {
+            self.custom_capabilities.push(full_name.clone());
+        }
+        self.actions.insert(full_name.clone(), Box::new(handler));
+
+        if let Some(ref tool_name) = self.current_tool {
+            self.action_to_tool.insert(full_name.clone(), tool_name.clone());
+            let mut registry = self.tool_registry.lock().unwrap();
+            registry.add_interaction(tool_name, InteractionDescriptor {
+                name: action_name.to_string(),
+                description: description.to_string(),
+            });
+        }
+
         self
     }
 
@@ -135,9 +290,13 @@ impl LspServer {
     {
         let (connection, io_threads) = Connection::stdio();
         let documents = self.documents.clone();
-        let actions = self.actions;
-        let custom_capabilities = self.custom_capabilities;
+        let mut actions = self.actions;
+        let mut custom_capabilities = self.custom_capabilities;
+        let tool_registry = self.tool_registry;
+        let task_tracker = self.task_tracker;
         let handler = make_handler();
+
+        Self::ensure_builtin_actions(&mut actions, &mut custom_capabilities, &tool_registry, &task_tracker);
 
         let sender = Arc::new(NotificationSender { sender: connection.sender.clone() });
         
@@ -168,7 +327,6 @@ impl LspServer {
                             }
                         }
                         _ = tokio::time::sleep(tokio::time::Duration::from_millis(100)) => {
-                            // Check shutdown flag periodically
                         }
                     }
                 }
@@ -259,10 +417,15 @@ impl LspServer {
 
         let (connection, io_threads) = Connection::stdio();
         let documents = self.documents.clone();
-        let actions = self.actions;
-        let custom_capabilities = self.custom_capabilities;
+        let mut actions = self.actions;
+        let mut custom_capabilities = self.custom_capabilities;
         let document_highlight_handler = self.document_highlight_handler;
         let on_start_handler = self.on_start_handler;
+        let tool_registry = self.tool_registry;
+        let task_tracker = self.task_tracker;
+        let action_to_tool = self.action_to_tool;
+
+        Self::ensure_builtin_actions(&mut actions, &mut custom_capabilities, &tool_registry, &task_tracker);
 
         if let Some(handler) = on_start_handler {
             let sender = NotificationSender { sender: connection.sender.clone() };
@@ -338,8 +501,18 @@ impl LspServer {
 
                                     log::info!(target: "aunic::lsp_server", "Executing handler with params: {:?}", params);
 
+                                    let trace_id = format!("task-{}", uuid::Uuid::new_v4());
+                                    let worker_id = action_to_tool.get(name).cloned().unwrap_or_else(|| name.to_string());
+                                    let interaction = name.strip_prefix("aunic/").unwrap_or(name).to_string();
+
+                                    let task_info = task_tracker.start_task(trace_id.clone(), worker_id.clone(), interaction.clone());
+                                    let _ = Self::send_task_notification(&connection.sender, "TaskStarted", &task_info);
+
                                     let result = handler(params, &ctx);
                                     log::info!(target: "aunic::lsp_server", "Handler result: {:?}", result);
+
+                                    task_tracker.complete_task(&trace_id);
+                                    let _ = Self::send_task_completed_notification(&connection.sender, &trace_id, &worker_id, result.is_some());
                                     
                                     let resp = Response {
                                         id: req.id.clone(),
@@ -379,6 +552,38 @@ impl LspServer {
         log::info!(target: "aunic::lsp_server", "Shutting down LSP server");
         drop(connection);
         let _ = io_threads.join();
+    }
+
+    fn ensure_builtin_actions(
+        actions: &mut HashMap<String, ActionHandler>,
+        custom_capabilities: &mut Vec<String>,
+        tool_registry: &Arc<Mutex<ToolRegistry>>,
+        task_tracker: &Arc<TaskTracker>,
+    ) {
+        let list_workers_name = "aunic/listWorkers".to_string();
+        if !custom_capabilities.contains(&list_workers_name) {
+            custom_capabilities.push(list_workers_name.clone());
+        }
+        if !actions.contains_key(&list_workers_name) {
+            let registry = tool_registry.clone();
+            actions.insert(list_workers_name, Box::new(move |_params, _ctx| {
+                let reg = registry.lock().unwrap();
+                let workers = reg.list_workers();
+                Some(serde_json::json!({ "workers": workers }))
+            }));
+        }
+
+        let list_tasks_name = "aunic/listTasks".to_string();
+        if !custom_capabilities.contains(&list_tasks_name) {
+            custom_capabilities.push(list_tasks_name.clone());
+        }
+        if !actions.contains_key(&list_tasks_name) {
+            let tracker = task_tracker.clone();
+            actions.insert(list_tasks_name, Box::new(move |_params, _ctx| {
+                let tasks = tracker.list_active_tasks();
+                Some(serde_json::json!({ "tasks": tasks }))
+            }));
+        }
     }
 
     fn handle_initialize(connection: &Connection, req: &lsp_server::Request, custom_capabilities: &[String]) {
@@ -448,6 +653,46 @@ impl LspServer {
                 log::info!(target: "aunic::lsp_server", "Document changed: {} ({} bytes)", uri, text_len);
             }
         }
+    }
+
+    fn send_task_notification(sender: &Sender<Message>, event_type: &str, task_info: &TaskInfo) -> Result<(), ()> {
+        let params = serde_json::json!({
+            event_type: {
+                "trace_id": task_info.trace_id,
+                "worker_id": task_info.worker_id,
+                "interaction": task_info.interaction,
+            }
+        });
+        let notification = Notification {
+            method: "aunic/workerStatusChanged".to_string(),
+            params,
+        };
+        sender.send(Message::Notification(notification)).map_err(|_| ())
+    }
+
+    fn send_task_completed_notification(sender: &Sender<Message>, trace_id: &str, worker_id: &str, success: bool) -> Result<(), ()> {
+        let event_type = if success { "TaskCompleted" } else { "TaskFailed" };
+        let params = if success {
+            serde_json::json!({
+                event_type: {
+                    "trace_id": trace_id,
+                    "worker_id": worker_id,
+                }
+            })
+        } else {
+            serde_json::json!({
+                event_type: {
+                    "trace_id": trace_id,
+                    "worker_id": worker_id,
+                    "error": "handler returned null",
+                }
+            })
+        };
+        let notification = Notification {
+            method: "aunic/workerStatusChanged".to_string(),
+            params,
+        };
+        sender.send(Message::Notification(notification)).map_err(|_| ())
     }
 
     fn handle_shutdown(connection: &Connection, req: &lsp_server::Request) {
