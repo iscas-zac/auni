@@ -1,4 +1,4 @@
-use aunic::{init_logger, LspServer};
+use aunic::{init_logger, LspServer, ToolDescriptor, ToolType};
 use lsp_types::{Position, Location, Url};
 use serde::{Deserialize, Serialize};
 
@@ -106,6 +106,7 @@ fn main() {
     init_logger(false, Some(log_path));
     
     LspServer::new()
+        .register_tool(ToolDescriptor::new("location", env!("CARGO_PKG_VERSION"), ToolType::Inline))
         .on_hover(move |uri, position, docs| {
             if let Some(content) = docs.get(uri) {
                 let content_str: &String = &*content;

@@ -77,6 +77,7 @@ fn main() {
 
     LspServer::new()
         .register_tool(ToolDescriptor::new("taie", "0.5.4", ToolType::Inline))
+        .register_builtin_treesitter()
         .on_start(|sender| {
             set_logger_sender(sender);
             log::info!(target: "aunic::taie", "TAIE LSP server started");

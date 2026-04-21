@@ -188,6 +188,14 @@ impl LspServer {
         self
     }
 
+    pub fn register_builtin_treesitter(self) -> Self {
+        {
+            let mut registry = self.tool_registry.lock().unwrap();
+            registry.register(ToolDescriptor::new("treesitter", env!("CARGO_PKG_VERSION"), ToolType::Builtin));
+        }
+        self
+    }
+
     pub fn on_hover<F>(mut self, handler: F) -> Self
     where
         F: Fn(&str, Position, &DashMap<String, String>) -> Option<String> + Send + 'static,

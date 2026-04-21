@@ -1,4 +1,4 @@
-use aunic::{LspServer, MultiFileAnalyzer, NotificationSender, VariableOccurrence};
+use aunic::{LspServer, MultiFileAnalyzer, NotificationSender, VariableOccurrence, ToolDescriptor, ToolType};
 use lsp_types::DocumentHighlight;
 use std::sync::{Arc, Mutex, OnceLock};
 use log::{Level, Metadata, Record};
@@ -65,6 +65,7 @@ fn main() {
     let analyzer = Arc::new(Mutex::new(MultiFileAnalyzer::new()));
 
     LspServer::new()
+        .register_tool(ToolDescriptor::new("lsp_analyze", env!("CARGO_PKG_VERSION"), ToolType::Inline))
         .on_start(|sender| {
             eprintln!("[DEBUG] on_start callback called");  // 直接输出到stderr
             set_logger_sender(sender);

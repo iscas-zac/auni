@@ -8,6 +8,11 @@ import {
     TransportKind,
     Middleware
 } from 'vscode-languageclient/node';
+import {
+    WorkersTreeDataProvider,
+    fetchWorkers,
+    AunicClient,
+} from 'aunic-vscode-common';
 
 let client: LanguageClient | undefined;
 let outputChannel: vscode.OutputChannel;
@@ -60,40 +65,6 @@ function log(message: string): void {
     console.log(message);
 }
 
-class WorkersTreeDataProvider implements vscode.TreeDataProvider<WorkerItem> {
-    private _onDidChangeTreeData: vscode.EventEmitter<WorkerItem | undefined | null | void> = new vscode.EventEmitter<WorkerItem | undefined | null | void>();
-    readonly onDidChangeTreeData: vscode.Event<WorkerItem | undefined | null | void> = this._onDidChangeTreeData.event;
-    
-    getTreeItem(element: WorkerItem): vscode.TreeItem {
-        return element;
-    }
-    
-    getChildren(element?: WorkerItem): Thenable<WorkerItem[]> {
-        if (element) {
-            return Promise.resolve([]);
-        }
-        return Promise.resolve([new WorkerItem('(No workers - simple mode)', vscode.TreeItemCollapsibleState.None, true)]);
-    }
-}
-
-class WorkerItem extends vscode.TreeItem {
-    constructor(
-        public readonly label: string,
-        public readonly collapsibleState: vscode.TreeItemCollapsibleState,
-        public readonly isEmpty: boolean = false
-    ) {
-        super(label, collapsibleState);
-        
-        if (isEmpty) {
-            this.contextValue = 'empty';
-            this.iconPath = new vscode.ThemeIcon('info');
-        } else {
-            this.contextValue = 'worker';
-            this.iconPath = new vscode.ThemeIcon('server');
-        }
-    }
-}
-
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     outputChannel = vscode.window.createOutputChannel('Aunic LSP Simple Debug');
     traceChannel = vscode.window.createOutputChannel('Aunic LSP Simple Trace');
@@ -105,7 +76,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     workersProvider = new WorkersTreeDataProvider();
     const treeView = vscode.window.createTreeView('aunicLspSimpleWorkers', {
         treeDataProvider: workersProvider,
-        showCollapseAll: false
+        showCollapseAll: true
     });
     context.subscriptions.push(treeView);
     
@@ -212,6 +183,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     
     client.onDidChangeState((event) => {
         log(`Client state changed: ${event.oldState} -> ${event.newState}`);
+        if (event.newState === 2) {
+            setTimeout(async () => {
+                const workers = await fetchWorkers(client as AunicClient | null);
+                workersProvider.refresh(workers);
+            }, 1000);
+        }
     });
     
     try {

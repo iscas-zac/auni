@@ -9,6 +9,13 @@ import {
     Middleware,
     NotificationType
 } from 'vscode-languageclient/node';
+import {
+    WorkersTreeDataProvider,
+    TasksTreeDataProvider,
+    fetchWorkers as fetchWorkersCommon,
+    registerTaskNotifications,
+    AunicClient,
+} from 'aunic-vscode-common';
 
 interface WorkerStatusChangedParams {
     [key: string]: any;
@@ -69,173 +76,8 @@ function log(message: string): void {
     console.log(message);
 }
 
-interface ToolDescriptor {
-    name: string;
-    version: string;
-    status: string;
-    tool_type: string;
-    interactions: { name: string; description: string }[];
-}
-
-class WorkersTreeDataProvider implements vscode.TreeDataProvider<WorkerItem> {
-    private _onDidChangeTreeData: vscode.EventEmitter<WorkerItem | undefined | null | void> = new vscode.EventEmitter<WorkerItem | undefined | null | void>();
-    readonly onDidChangeTreeData: vscode.Event<WorkerItem | undefined | null | void> = this._onDidChangeTreeData.event;
-    
-    private workers: ToolDescriptor[] = [];
-    
-    refresh(workers: ToolDescriptor[]): void {
-        this.workers = workers;
-        this._onDidChangeTreeData.fire();
-    }
-    
-    getTreeItem(element: WorkerItem): vscode.TreeItem {
-        return element;
-    }
-    
-    getChildren(element?: WorkerItem): Thenable<WorkerItem[]> {
-        if (!element) {
-            if (this.workers.length === 0) {
-                return Promise.resolve([new WorkerItem('(No workers available)', vscode.TreeItemCollapsibleState.None, 'empty')]);
-            }
-            return Promise.resolve(this.workers.map(w => new WorkerItem(
-                w.name,
-                vscode.TreeItemCollapsibleState.Collapsed,
-                'worker',
-                w.status,
-                w
-            )));
-        }
-        
-        if (element.contextValue === 'worker' && element.workerInfo) {
-            const info = element.workerInfo;
-            const items: WorkerItem[] = [
-                new WorkerItem(`Version: ${info.version}`, vscode.TreeItemCollapsibleState.None, 'detail'),
-                new WorkerItem(`Status: ${info.status}`, vscode.TreeItemCollapsibleState.None, 'detail', info.status),
-                new WorkerItem(`Type: ${info.tool_type}`, vscode.TreeItemCollapsibleState.None, 'detail'),
-            ];
-            
-            if (info.interactions.length > 0) {
-                items.push(new WorkerItem(`Interactions:`, vscode.TreeItemCollapsibleState.Collapsed, 'interactions', undefined, info));
-            } else {
-                items.push(new WorkerItem(`Interactions: (none)`, vscode.TreeItemCollapsibleState.None, 'detail'));
-            }
-            
-            return Promise.resolve(items);
-        }
-        
-        if (element.contextValue === 'interactions' && element.workerInfo) {
-            return Promise.resolve(
-                element.workerInfo.interactions.map(
-                    i => new WorkerItem(`${i.name} - ${i.description}`, vscode.TreeItemCollapsibleState.None, 'interaction')
-                )
-            );
-        }
-        
-        return Promise.resolve([]);
-    }
-}
-
-class WorkerItem extends vscode.TreeItem {
-    constructor(
-        public readonly label: string,
-        public readonly collapsibleState: vscode.TreeItemCollapsibleState,
-        public readonly contextValue: string,
-        public readonly status?: string,
-        public readonly workerInfo?: ToolDescriptor
-    ) {
-        super(label, collapsibleState);
-        
-        if (contextValue === 'empty') {
-            this.iconPath = new vscode.ThemeIcon('info');
-        } else if (contextValue === 'worker') {
-            if (status === 'Online') {
-                this.iconPath = new vscode.ThemeIcon('check', new vscode.ThemeColor('charts.green'));
-            } else {
-                this.iconPath = new vscode.ThemeIcon('circle-slash', new vscode.ThemeColor('charts.red'));
-            }
-            this.description = status;
-        } else if (contextValue === 'detail') {
-            this.iconPath = new vscode.ThemeIcon('symbol-text');
-        } else if (contextValue === 'interactions') {
-            this.iconPath = new vscode.ThemeIcon('list-unordered');
-        } else if (contextValue === 'interaction') {
-            this.iconPath = new vscode.ThemeIcon('debug-step-into');
-        }
-    }
-}
-
-interface TaskInfo {
-    traceId: string;
-    workerId: string;
-    interaction: string;
-    startTime: Date;
-}
-
-class TasksTreeDataProvider implements vscode.TreeDataProvider<TaskItem> {
-    private _onDidChangeTreeData: vscode.EventEmitter<TaskItem | undefined | null | void> = new vscode.EventEmitter<TaskItem | undefined | null | void>();
-    readonly onDidChangeTreeData: vscode.Event<TaskItem | undefined | null | void> = this._onDidChangeTreeData.event;
-    
-    private tasks: Map<string, TaskInfo> = new Map();
-    
-    addTask(traceId: string, workerId: string, interaction: string): void {
-        this.tasks.set(traceId, {
-            traceId,
-            workerId,
-            interaction,
-            startTime: new Date()
-        });
-        this._onDidChangeTreeData.fire();
-    }
-    
-    removeTask(traceId: string): void {
-        this.tasks.delete(traceId);
-        this._onDidChangeTreeData.fire();
-    }
-    
-    getTreeItem(element: TaskItem): vscode.TreeItem {
-        return element;
-    }
-    
-    getChildren(element?: TaskItem): Thenable<TaskItem[]> {
-        if (element) {
-            return Promise.resolve([]);
-        }
-        
-        if (this.tasks.size === 0) {
-            return Promise.resolve([new TaskItem('(No active tasks)', vscode.TreeItemCollapsibleState.None, true)]);
-        }
-        
-        const items = Array.from(this.tasks.values()).map(task => 
-            new TaskItem(
-                `${task.interaction} (${task.workerId})`,
-                vscode.TreeItemCollapsibleState.None,
-                false,
-                task.traceId
-            )
-        );
-        
-        return Promise.resolve(items);
-    }
-}
-
-class TaskItem extends vscode.TreeItem {
-    constructor(
-        public readonly label: string,
-        public readonly collapsibleState: vscode.TreeItemCollapsibleState,
-        public readonly isEmpty: boolean = false,
-        public readonly traceId?: string
-    ) {
-        super(label, collapsibleState);
-        
-        if (isEmpty) {
-            this.contextValue = 'empty';
-            this.iconPath = new vscode.ThemeIcon('info');
-        } else {
-            this.contextValue = 'task';
-            this.iconPath = new vscode.ThemeIcon('sync~spin');
-            this.tooltip = `Trace ID: ${traceId}`;
-        }
-    }
+async function fetchWorkers(): Promise<import('aunic-vscode-common').ToolDescriptor[]> {
+    return fetchWorkersCommon(client as AunicClient | null);
 }
 
 interface MethodNodeInfo {
@@ -381,26 +223,6 @@ class UnifiedMethodItem extends vscode.TreeItem {
                 arguments: [this]
             };
         }
-    }
-}
-
-async function fetchWorkers(): Promise<ToolDescriptor[]> {
-    if (!client) {
-        return [];
-    }
-    
-    try {
-        const result = await client.sendRequest<any>('workspace/executeCommand', {
-            command: 'aunic/listWorkers'
-        });
-        
-        if (result && result.workers && Array.isArray(result.workers)) {
-            return result.workers;
-        }
-        return [];
-    } catch (error) {
-        log(`Failed to fetch workers: ${error}`);
-        return [];
     }
 }
 
@@ -823,11 +645,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await client.start();
         log('Client started successfully!');
         
-        // Listen for worker status change notifications
+        const taskDisposables = registerTaskNotifications(client as AunicClient, tasksProvider);
+        context.subscriptions.push(...taskDisposables);
+
         client.onNotification(WorkerStatusChangedNotification, (params: WorkerStatusChangedParams) => {
             log(`Received worker status change: ${JSON.stringify(params)}`);
             
-            // Handle different event types
             if (params.TaskStarted) {
                 const { trace_id, worker_id, interaction } = params.TaskStarted;
                 log(`Task started: ${trace_id} on ${worker_id}`);
@@ -841,7 +664,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 log(`Task failed: ${trace_id}`);
                 tasksProvider.removeTask(trace_id);
             } else {
-                // Refresh workers list for other status changes
                 fetchWorkers().then(workers => {
                     workersProvider.refresh(workers);
                 });

@@ -8,6 +8,11 @@ import {
     TransportKind,
     Middleware
 } from 'vscode-languageclient/node';
+import {
+    WorkersTreeDataProvider,
+    fetchWorkers,
+    AunicClient,
+} from 'aunic-vscode-common';
 
 let client: LanguageClient | undefined;
 let outputChannel: vscode.OutputChannel;
@@ -61,40 +66,6 @@ function log(message: string): void {
     console.log(message);
 }
 
-class WorkersTreeDataProvider implements vscode.TreeDataProvider<WorkerItem> {
-    private _onDidChangeTreeData: vscode.EventEmitter<WorkerItem | undefined | null | void> = new vscode.EventEmitter<WorkerItem | undefined | null | void>();
-    readonly onDidChangeTreeData: vscode.Event<WorkerItem | undefined | null | void> = this._onDidChangeTreeData.event;
-    
-    getTreeItem(element: WorkerItem): vscode.TreeItem {
-        return element;
-    }
-    
-    getChildren(element?: WorkerItem): Thenable<WorkerItem[]> {
-        if (element) {
-            return Promise.resolve([]);
-        }
-        return Promise.resolve([new WorkerItem('(No workers - simple mode)', vscode.TreeItemCollapsibleState.None, true)]);
-    }
-}
-
-class WorkerItem extends vscode.TreeItem {
-    constructor(
-        public readonly label: string,
-        public readonly collapsibleState: vscode.TreeItemCollapsibleState,
-        public readonly isEmpty: boolean = false
-    ) {
-        super(label, collapsibleState);
-        
-        if (isEmpty) {
-            this.contextValue = 'empty';
-            this.iconPath = new vscode.ThemeIcon('info');
-        } else {
-            this.contextValue = 'worker';
-            this.iconPath = new vscode.ThemeIcon('server');
-        }
-    }
-}
-
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     outputChannel = vscode.window.createOutputChannel('Aunic LSP Simple Debug');
     traceChannel = vscode.window.createOutputChannel('Aunic LSP Simple Trace');
@@ -113,33 +84,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     workersProvider = new WorkersTreeDataProvider();
     const treeView = vscode.window.createTreeView('aunicLspSimpleWorkers', {
         treeDataProvider: workersProvider,
-        showCollapseAll: false
+        showCollapseAll: true
     });
     context.subscriptions.push(treeView);
     
     context.subscriptions.push(
         vscode.window.onDidChangeTextEditorSelection((event) => {
             log(`onDidChangeTextEditorSelection triggered`);
-            log(`  textEditor: ${event.textEditor ? 'exists' : 'null'}`);
             if (event.textEditor) {
-                log(`  document URI: ${event.textEditor.document.uri.toString()}`);
-                log(`  document scheme: ${event.textEditor.document.uri.scheme}`);
-                log(`  document fileName: ${event.textEditor.document.fileName}`);
                 updateCursorDecorations(event.textEditor);
             }
         })
     );
     
-    log('Registered onDidChangeTextEditorSelection listener');
-    
     if (vscode.window.activeTextEditor) {
-        log(`Active text editor exists`);
-        log(`  URI: ${vscode.window.activeTextEditor.document.uri.toString()}`);
-        log(`  scheme: ${vscode.window.activeTextEditor.document.uri.scheme}`);
-        log(`  fileName: ${vscode.window.activeTextEditor.document.fileName}`);
         updateCursorDecorations(vscode.window.activeTextEditor);
-    } else {
-        log('No active text editor');
     }
     
     log('=== Aunic LSP Simple extension is activating ===');
@@ -150,7 +109,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (!serverPath) {
         log('ERROR: Server not found');
         vscode.window.showErrorMessage(
-            'Aunic LSP Simple server not found. Please build it first with: cargo build --example lsp_without_analysis'
+            'Aunic LSP Simple server not found. Please build it first with: cargo build --example location_example'
         );
         return;
     }
@@ -245,77 +204,54 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     
     client.onDidChangeState((event) => {
         log(`Client state changed: ${event.oldState} -> ${event.newState}`);
-        log(`State names: ${getStateName(event.oldState)} -> ${getStateName(event.newState)}`);
+        if (event.newState === 2) {
+            setTimeout(async () => {
+                const workers = await fetchWorkers(client as AunicClient | null);
+                workersProvider.refresh(workers);
+            }, 1000);
+        }
     });
     
     try {
         log('Starting client...');
-        log(`Client before start: ${client}`);
-        
         await client.start();
-        
         log('Client started successfully!');
-        log(`Client after start: ${client}`);
         vscode.window.showInformationMessage('Aunic LSP Simple started! Hover to see "42".');
     } catch (error) {
         log(`Failed to start client: ${error}`);
-        log(`Error stack: ${error instanceof Error ? error.stack : 'No stack'}`);
         vscode.window.showErrorMessage(`Failed to start Aunic LSP Simple: ${error}`);
         client = undefined;
     }
 }
 
-function getStateName(state: number): string {
-    switch (state) {
-        case 1: return 'Starting';
-        case 2: return 'Running';
-        case 3: return 'Stopped';
-        default: return 'Unknown';
-    }
-}
-
 function updateCursorDecorations(editor: vscode.TextEditor): void {
-    log(`updateCursorDecorations called, client: ${client ? 'exists' : 'null'}`);
-    
     if (!client) {
-        log('Client is null, returning');
         return;
     }
     
     const document = editor.document;
     
-    log(`Document URI: ${document.uri.toString()}, scheme: ${document.uri.scheme}`);
-    
-    // Only process file URIs
     if (document.uri.scheme !== 'file') {
-        log('Not a file URI, clearing decorations');
         clearAllDecorations();
         return;
     }
     
     const position = editor.selection.active;
-    log(`Cursor position: line ${position.line}, character ${position.character}`);
     
     const params = {
         uri: document.uri.toString(),
         position: position
     };
     
-    log(`Sending cursorPositionChanged request with params: ${JSON.stringify(params)}`);
-    
     client.sendRequest('aunic/cursorPositionChanged', params)
         .then((result: any) => {
-            log(`Received result: ${JSON.stringify(result)}`);
             if (result && result.word) {
-                log(`Highlighting word: ${result.word}`);
                 highlightWordInAllEditors(result.word);
             } else {
-                log('No word in result, clearing decorations');
                 clearAllDecorations();
             }
         })
-        .catch((error: any) => {
-            log(`Error sending cursorPositionChanged: ${error}`);
+        .catch(() => {
             clearAllDecorations();
         });
 }

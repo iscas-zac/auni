@@ -11,6 +11,8 @@ aunic/logs/*
 
 vscode/node_modules
 vscode/out/
+aunic-vscode-common/node_modules/
+aunic-vscode-common/out/
 auni-java/target/*
 auni-java/build/*
 auni-java/.gradle/*
