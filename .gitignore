@@ -20,3 +20,7 @@ auni-java/logs/*
 
 logs/*
 output/
+
+aunic/examples/graph_example/taie-worker/.gradle/*
+aunic/examples/graph_example/taie-worker/build/*
+aunic/examples/graph_example/*.jar

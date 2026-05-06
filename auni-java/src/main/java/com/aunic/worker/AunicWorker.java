@@ -26,6 +26,8 @@ public class AunicWorker {
     protected final WorkerLogger logger;
     protected final List<TaskHandler> handlers;
     
+    private static final boolean DEBUG = Boolean.getBoolean("aunic.worker.debug");
+
     private ManagedChannel channel;
     private AnalysisOrchestratorGrpc.AnalysisOrchestratorStub stub;
     private StreamObserver<WorkerMessage> requestObserver;
@@ -98,7 +100,6 @@ public class AunicWorker {
             @Override
             public void onNext(OrchestrationMessage message) {
                 String traceId = message.getTraceId();
-                logger.debug("Received orchestration message, trace_id: " + traceId);
                 
                 if (message.hasStartTask()) {
                     StartTaskCommand cmd = message.getStartTask();
@@ -147,6 +148,13 @@ public class AunicWorker {
         finishLatch.await();
     }
 
+    private void debugLog(String message) {
+        if (DEBUG) {
+            System.err.println("[DEBUG-AunicWorker] " + message);
+            System.err.flush();
+        }
+    }
+
     private void handleStartTask(String traceId, StartTaskCommand cmd) {
         try {
             String result = dispatchTask(traceId, cmd.getFunctionSignature(), cmd.getProjectPath());
@@ -181,7 +189,9 @@ public class AunicWorker {
     }
 
     protected void sendCompleted(String traceId, String result) {
-        if (!running || requestObserver == null) return;
+        if (!running || requestObserver == null) {
+            return;
+        }
         
         WorkerMessage msg = WorkerMessage.newBuilder()
                 .setWorkerId(workerId)

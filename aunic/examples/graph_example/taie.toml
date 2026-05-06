@@ -1,0 +1,36 @@
+[tools.taie]
+name = "taie"
+version = "0.5.4"
+executable = "java"
+args = ["-cp", "examples/graph_example/taie-worker/build/libs/taie-worker-1.0.0.jar", "com.example.taie.TaieWorker"]
+working_directory = "."
+stop_method = "graceful"
+port_string = "--port={}"
+
+[tools.taie.interactions.analyzeJar]
+description = "Analyze a JAR file with Tai-e"
+send = "analyzeJar"
+expect = { type = "string" }
+params = ["jar_path"]
+
+[tools.taie.interactions.buildCallGraph]
+description = "Build call graph from analyzed JAR"
+send = "buildCallGraph"
+expect = { type = "string" }
+
+[tools.taie.interactions.listMethods]
+description = "List all methods in analyzed JAR"
+send = "listMethods"
+expect = { type = "string" }
+
+[tools.taie.interactions.getCallers]
+description = "Get callers of a method"
+send = "getCallers"
+expect = { type = "string" }
+params = ["method_signature"]
+
+[tools.taie.interactions.getCallees]
+description = "Get callees of a method"
+send = "getCallees"
+expect = { type = "string" }
+params = ["method_signature"]
