@@ -9,6 +9,9 @@ import com.aunic.OrchestrationMessage;
 import com.aunic.WorkerReady;
 import com.aunic.TaskCompleted;
 import com.aunic.TaskYield;
+import com.aunic.GraphFragment;
+import com.aunic.Node;
+import com.aunic.Edge;
 import com.aunic.WorkerLog;
 import com.aunic.StartTaskCommand;
 import com.aunic.ResumeTaskCommand;
@@ -16,7 +19,9 @@ import com.aunic.ShutdownCommand;
 import com.aunic.AnalysisOrchestratorGrpc;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 
 public class AunicWorker {
@@ -25,7 +30,7 @@ public class AunicWorker {
     protected final int port;
     protected final WorkerLogger logger;
     protected final List<TaskHandler> handlers;
-    
+
     private static final boolean DEBUG = Boolean.getBoolean("aunic.worker.debug");
 
     private ManagedChannel channel;
@@ -53,7 +58,7 @@ public class AunicWorker {
     protected String getEngineVersion() {
         return "auni-java-1.0.0";
     }
-    
+
     protected int getMaxConcurrentTasks() {
         return 1;
     }
@@ -63,11 +68,11 @@ public class AunicWorker {
         public String host = "127.0.0.1";
         public int port = 50051;
         public String logDir = "./logs";
-        
+
         public static WorkerConfig fromArgs(String[] args, String defaultWorkerId) {
             WorkerConfig config = new WorkerConfig();
             config.workerId = defaultWorkerId;
-            
+
             for (String arg : args) {
                 if (arg.startsWith("--port=")) {
                     config.port = Integer.parseInt(arg.substring("--port=".length()));
@@ -79,16 +84,16 @@ public class AunicWorker {
                     config.logDir = arg.substring("--log-dir=".length());
                 }
             }
-            
+
             return config;
         }
     }
 
     public void start() throws InterruptedException {
         running = true;
-        
+
         logger.info("Starting worker: " + workerId + " connecting to " + host + ":" + port);
-        
+
         channel = ManagedChannelBuilder.forAddress(host, port)
                 .usePlaintext()
                 .build();
@@ -100,17 +105,17 @@ public class AunicWorker {
             @Override
             public void onNext(OrchestrationMessage message) {
                 String traceId = message.getTraceId();
-                
+
                 if (message.hasStartTask()) {
                     StartTaskCommand cmd = message.getStartTask();
-                    logger.info("StartTask: " + cmd.getFunctionSignature() + ", project: " + cmd.getProjectPath());
+                    logger.info("StartTask: " + cmd.getInteractionType() + ", params: " + cmd.getParametersMap());
                     handleStartTask(traceId, cmd);
-                    
+
                 } else if (message.hasResumeTask()) {
                     ResumeTaskCommand cmd = message.getResumeTask();
                     logger.info("ResumeTask: " + cmd.getTargetFunction());
                     handleResumeTask(traceId, cmd);
-                    
+
                 } else if (message.hasShutdown()) {
                     ShutdownCommand cmd = message.getShutdown();
                     logger.info("Shutdown: " + cmd.getReason());
@@ -148,65 +153,75 @@ public class AunicWorker {
         finishLatch.await();
     }
 
-    private void debugLog(String message) {
-        if (DEBUG) {
-            System.err.println("[DEBUG-AunicWorker] " + message);
-            System.err.flush();
-        }
-    }
-
     private void handleStartTask(String traceId, StartTaskCommand cmd) {
         try {
-            String result = dispatchTask(traceId, cmd.getFunctionSignature(), cmd.getProjectPath());
-            sendCompleted(traceId, result);
+            TaskContext context = new TaskContext(this, traceId, logger);
+            TaskCompleted.Builder resultBuilder = dispatchTask(traceId, cmd.getInteractionType(), cmd.getParametersMap(), context);
+            sendCompleted(traceId, resultBuilder);
         } catch (Exception e) {
             logger.error("Task execution failed", e);
             sendLog(WorkerLog.LogLevel.ERROR, "Task failed: " + e.getMessage());
-            sendCompleted(traceId, "ERROR: " + e.getMessage());
+            sendCompleted(traceId, TaskCompleted.newBuilder()
+                    .setSuccess(false)
+                    .setErrorMessage("ERROR: " + e.getMessage()));
         }
     }
 
-    private String dispatchTask(String traceId, String functionSignature, String projectPath) {
-        TaskContext context = new TaskContext(workerId, traceId, logger);
-        
+    private TaskCompleted.Builder dispatchTask(String traceId, String interactionType, Map<String, String> parameters, TaskContext context) {
         for (TaskHandler handler : handlers) {
-            if (handler.canHandle(functionSignature)) {
-                return handler.handle(traceId, functionSignature, projectPath, context);
+            if (handler.canHandle(interactionType)) {
+                return handler.handle(traceId, interactionType, parameters, context);
             }
         }
-        
-        return handleTask(traceId, functionSignature, projectPath, context);
+
+        return handleTask(traceId, interactionType, parameters, context);
     }
 
-    protected String handleTask(String traceId, String functionSignature, String projectPath, TaskContext context) {
-        context.getLogger().warn("No handler found for function: " + functionSignature);
-        return "UNKNOWN_FUNCTION: " + functionSignature;
+    protected TaskCompleted.Builder handleTask(String traceId, String interactionType, Map<String, String> parameters, TaskContext context) {
+        context.getLogger().warn("No handler found for interaction: " + interactionType);
+        return TaskCompleted.newBuilder()
+                .setSuccess(false)
+                .setErrorMessage("UNKNOWN_INTERACTION: " + interactionType);
     }
 
     private void handleResumeTask(String traceId, ResumeTaskCommand cmd) {
         logger.info("ResumeTask not implemented for: " + cmd.getTargetFunction());
-        sendCompleted(traceId, "RESUME_NOT_IMPLEMENTED");
+        sendCompleted(traceId, TaskCompleted.newBuilder()
+                .setSuccess(false)
+                .setErrorMessage("RESUME_NOT_IMPLEMENTED"));
     }
 
-    protected void sendCompleted(String traceId, String result) {
+    protected void sendCompleted(String traceId, TaskCompleted.Builder resultBuilder) {
         if (!running || requestObserver == null) {
             return;
         }
-        
+
         WorkerMessage msg = WorkerMessage.newBuilder()
                 .setWorkerId(workerId)
-                .setCompleted(TaskCompleted.newBuilder()
-                        .setTraceId(traceId)
-                        .setResult(result)
-                        .build())
+                .setCompleted(resultBuilder.setTraceId(traceId).build())
                 .build();
         requestObserver.onNext(msg);
         logger.info("Sent completed message, trace_id: " + traceId);
     }
 
+    public void sendGraphFragment(String traceId, List<Node> nodes, List<Edge> edges) {
+        if (!running || requestObserver == null) return;
+
+        WorkerMessage msg = WorkerMessage.newBuilder()
+                .setWorkerId(workerId)
+                .setFragment(GraphFragment.newBuilder()
+                        .setTraceId(traceId)
+                        .addAllNodes(nodes)
+                        .addAllEdges(edges)
+                        .build())
+                .build();
+        requestObserver.onNext(msg);
+        logger.info("Sent graph fragment, trace_id: " + traceId + ", nodes: " + nodes.size() + ", edges: " + edges.size());
+    }
+
     protected void sendYield(String traceId, String currentFunction, String yieldReason) {
         if (!running || requestObserver == null) return;
-        
+
         WorkerMessage msg = WorkerMessage.newBuilder()
                 .setWorkerId(workerId)
                 .setYield(TaskYield.newBuilder()
@@ -221,7 +236,7 @@ public class AunicWorker {
 
     protected void sendLog(WorkerLog.LogLevel level, String message) {
         if (!running || requestObserver == null) return;
-        
+
         WorkerMessage msg = WorkerMessage.newBuilder()
                 .setWorkerId(workerId)
                 .setLog(WorkerLog.newBuilder()
@@ -235,7 +250,7 @@ public class AunicWorker {
     public void shutdown() {
         running = false;
         logger.info("Shutting down worker: " + workerId);
-        
+
         if (requestObserver != null) {
             requestObserver.onCompleted();
         }

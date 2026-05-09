@@ -17,9 +17,30 @@ message WorkerMessage {
   oneof payload {
     WorkerReady ready = 2;
     TaskYield yield = 3;
-    TaskCompleted completed = 4;
-    WorkerLog log = 5;
+    GraphFragment fragment = 4;
+    TaskCompleted completed = 5;
+    WorkerLog log = 6;
   }
+}
+
+message GraphFragment {
+  string trace_id = 1;
+  repeated Node nodes = 2;
+  repeated Edge edges = 3;
+}
+
+message Node {
+  string id = 1;
+  string node_type = 2;
+  map<string, string> attributes = 6;
+}
+
+message Edge {
+  string from = 1;
+  string to = 2;
+  string relation = 3;
+  string confidence = 4;
+  map<string, string> attributes = 5;
 }
 
 // 编排器发送给工作节点的消息
@@ -39,8 +60,8 @@ message WorkerReady {
 }
 
 message StartTaskCommand {
-  string function_signature = 1;
-  string project_path = 2;
+  string interaction_type = 1;
+  map<string, string> parameters = 2;
 }
 
 message TaskYield {
@@ -55,7 +76,9 @@ message ResumeTaskCommand {
 
 message TaskCompleted {
   string trace_id = 1;
-  string result = 2;
+  bool success = 2;
+  string error_message = 3; // 失败才带有错误信息
+  string simple_text = 4; // 对于简单任务可以直接返回字符串
 }
 
 message ShutdownCommand {

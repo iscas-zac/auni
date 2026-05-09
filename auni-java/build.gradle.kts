@@ -82,3 +82,28 @@ tasks.register<Jar>("fatJar") {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     with(tasks.jar.get() as CopySpec)
 }
+
+tasks.register<Copy>("deployJar") {
+    group = "build"
+    description = "Copies JAR and dependencies to target/ directory"
+    from(tasks.jar)
+    into("target")
+    rename { "aunic-java-${version}.jar" }
+}
+
+tasks.register<Copy>("deployLibs") {
+    group = "build"
+    description = "Copies runtime dependencies to target/lib/"
+    from(configurations.runtimeClasspath)
+    into("target/lib")
+}
+
+tasks.register("deploy") {
+    group = "build"
+    description = "Deploys JAR and dependencies to target/"
+    dependsOn("deployJar", "deployLibs")
+}
+
+tasks.named("build") {
+    finalizedBy("deploy")
+}

@@ -1,4 +1,4 @@
-use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_logger, LspServer, OutboundEvent};
+use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_logger, LspServer, OutboundEvent, TaskResult};
 use std::thread;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -49,7 +49,7 @@ fn main() {
             log::info!(target: "aunic::lsp_example", "Hover request for: {}", uri);
 
             if let Some(text) = documents.get(uri) {
-                let result = call_analyzer(&event_tx_clone, format!("hover_{}", uri), vec![text.clone()]);
+                let result = call_analyzer(&event_tx_clone, format!("hover_{}", uri), text.clone());
                 log::info!(target: "aunic::lsp_example", "Analyzer result: {}", result);
                 Some(result)
             } else {
@@ -89,7 +89,7 @@ fn main() {
                         event.clone()
                     );
                     let _ = sender.send(lsp_server::Message::Notification(notification));
-                    
+
                     match outbound_event {
                         OutboundEvent::WorkerConnected { worker_id } => {
                             log::info!(target: "aunic::lsp_example", "Worker connected: {}", worker_id);
@@ -112,24 +112,31 @@ fn main() {
 fn call_analyzer(
     event_tx: &mpsc::Sender<OrchestrationEvent>,
     trace_id: String,
-    params: Vec<String>,
+    text: String,
 ) -> String {
-    log::debug!(target: "aunic::lsp_example", "Calling analyzer: trace_id={}, params={:?}", trace_id, params.iter().map(|p| p.len()).collect::<Vec<_>>());
+    log::debug!(target: "aunic::lsp_example", "Calling analyzer: trace_id={}", trace_id);
 
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {
+        let mut params = std::collections::HashMap::new();
+        params.insert("text".to_string(), text);
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         let _ = event_tx.send(OrchestrationEvent::SubmitTask {
             worker_id: "document_analyzer".to_string(),
             trace_id,
-            interaction: "count_chars".to_string(),
-            params,
+            interaction_type: "count_chars".to_string(),
+            parameters: params,
             reply_to: reply_tx,
         }).await;
 
         tokio::time::timeout(
             std::time::Duration::from_millis(500),
             reply_rx
-        ).await.ok().and_then(|r| r.ok()).unwrap_or_default()
+        ).await.ok().and_then(|r| r.ok())
+            .map(|r| match r {
+                TaskResult::Success(msg) => msg,
+                TaskResult::Error(msg) => msg,
+            })
+            .unwrap_or_default()
     })
 }

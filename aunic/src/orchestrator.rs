@@ -7,36 +7,70 @@ use crate::worker_manager::WorkerManager;
 use crate::pb::OrchestrationMessage;
 use crate::graph::{Graph, NodeId, Edge, Relation, Confidence, Provenance, NodeType};
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub enum TaskResult {
+    Success(String),
+    Error(String),
+}
+
+impl TaskResult {
+    pub fn is_error(&self) -> bool {
+        matches!(self, TaskResult::Error(_))
+    }
+
+    pub fn is_success(&self) -> bool {
+        matches!(self, TaskResult::Success(_))
+    }
+
+    pub fn error_message(&self) -> Option<&str> {
+        match self {
+            TaskResult::Error(msg) => Some(msg),
+            _ => None,
+        }
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            TaskResult::Success(msg) => Some(msg),
+            TaskResult::Error(msg) => Some(msg),
+        }
+    }
+}
+
+impl std::fmt::Display for TaskResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TaskResult::Success(msg) => write!(f, "{}", msg),
+            TaskResult::Error(msg) => write!(f, "Error: {}", msg),
+        }
+    }
+}
+
 pub enum OrchestrationEvent {
     WorkerConnected {
         worker_id: String,
         channel: mpsc::Sender<Result<OrchestrationMessage, tonic::Status>>,
     },
     WorkerReady { worker_id: String },
-    TaskCompleted { worker_id: String, trace_id: String, result: String },
+    TaskCompleted { worker_id: String, trace_id: String, result: TaskResult },
     TaskYield { worker_id: String, trace_id: String, yield_reason: String },
+    GraphFragmentReceived {
+        worker_id: String,
+        trace_id: String,
+        nodes: Vec<FragmentNode>,
+        edges: Vec<FragmentEdge>,
+    },
     SubmitTask {
         worker_id: String,
         trace_id: String,
-        interaction: String,
-        params: Vec<String>,
-        reply_to: oneshot::Sender<String>,
+        interaction_type: String,
+        parameters: std::collections::HashMap<String, String>,
+        reply_to: oneshot::Sender<TaskResult>,
     },
     ResumeTask {
         worker_id: String,
         trace_id: String,
         target_function: String,
-    },
-    EdgeDiscovered {
-        from_node: String,
-        to_node: String,
-        relation: Relation,
-        confidence: Confidence,
-        provenance: Provenance,
-    },
-    NodeDiscovered {
-        node_type: NodeType,
-        node_name: String,
     },
     GraphQuery {
         query_type: GraphQueryType,
@@ -45,13 +79,33 @@ pub enum OrchestrationEvent {
     Shutdown,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct FragmentNode {
+    pub id: String,
+    pub node_type: String,
+    pub attributes: std::collections::HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct FragmentEdge {
+    pub from: String,
+    pub to: String,
+    pub relation: String,
+    pub confidence: String,
+    pub attributes: std::collections::HashMap<String, String>,
+}
+
 #[derive(Debug, Clone)]
 pub enum GraphQueryType {
     AllNodes,
+    AllEdges,
     NodeById { id: NodeId },
     Successors { node_id: NodeId },
     Predecessors { node_id: NodeId },
     NodesByType { node_type: NodeType },
+    NodeByName { name: String },
+    EdgesByRelation { relation: String },
+    Stats,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -59,6 +113,7 @@ pub enum GraphQueryResult {
     Nodes { nodes: Vec<crate::graph::Node> },
     Edges { edges: Vec<Edge> },
     NodeIds { ids: Vec<NodeId> },
+    Stats { node_count: usize, edge_count: usize },
     Empty,
 }
 
@@ -67,35 +122,34 @@ pub enum OutboundEvent {
     WorkerConnected { worker_id: String },
     WorkerDisconnected { worker_id: String },
     WorkerReady { worker_id: String },
-    TaskStarted { worker_id: String, trace_id: String, interaction: String },
-    TaskCompleted { worker_id: String, trace_id: String, result: String },
+    TaskStarted { worker_id: String, trace_id: String, interaction_type: String },
+    TaskCompleted { worker_id: String, trace_id: String, result: TaskResult },
     TaskFailed { worker_id: String, trace_id: String, error: String },
-    EdgeDiscovered { from_node: String, to_node: String, relation: String },
+    GraphFragmentReceived { worker_id: String, trace_id: String, node_count: usize, edge_count: usize },
     GraphUpdated { node_count: usize, edge_count: usize },
 }
-
 
 enum TaskState {
     WaitingForConnection {
         worker_id: String,
-        reply_to: oneshot::Sender<String>,
+        reply_to: oneshot::Sender<TaskResult>,
         connection_notifier: oneshot::Sender<()>,
-        interaction: String,
-        params: Vec<String>,
+        interaction_type: String,
+        parameters: std::collections::HashMap<String, String>,
     },
     WaitingForResponse {
         worker_id: String,
-        reply_to: oneshot::Sender<String>,
+        reply_to: oneshot::Sender<TaskResult>,
     },
     Yielded {
         worker_id: String,
-        reply_to: oneshot::Sender<String>,
+        reply_to: oneshot::Sender<TaskResult>,
         yield_reason: String,
         context: String,
     },
     Failed {
         worker_id: String,
-        reply_to: oneshot::Sender<String>,
+        reply_to: oneshot::Sender<TaskResult>,
         error: String,
         context: String,
     },
@@ -118,28 +172,113 @@ impl TaskState {
 
 pub struct GlobalBlackboard {
     data: DashMap<String, String>,
+    graph: Graph,
+    node_name_to_id: DashMap<String, NodeId>,
 }
 
 impl GlobalBlackboard {
     pub fn new() -> Self {
         Self {
             data: DashMap::new(),
+            graph: Graph::new(),
+            node_name_to_id: DashMap::new(),
         }
     }
 
     pub fn set(&self, key: String, value: String) {
-        log::info!(target: "aunic::blackboard", "[BLACKBOARD] SET {} = {}", key, value);
         self.data.insert(key, value);
     }
 
     pub fn get(&self, key: &str) -> Option<String> {
-        let result = self.data.get(key).map(|v| v.clone());
-        if let Some(ref v) = result {
-            log::info!(target: "aunic::blackboard", "[BLACKBOARD] GET {} = {}", key, v);
-        } else {
-            log::info!(target: "aunic::blackboard", "[BLACKBOARD] GET {} = null", key);
+        self.data.get(key).map(|v| v.clone())
+    }
+
+    pub fn merge_fragment(
+        &self,
+        trace_id: &str,
+        fragment_nodes: Vec<FragmentNode>,
+        fragment_edges: Vec<FragmentEdge>,
+    ) -> (usize, usize) {
+        let mut nodes_added = 0usize;
+        let mut edges_added = 0usize;
+
+        for fnode in &fragment_nodes {
+            if !self.node_name_to_id.contains_key(&fnode.id) {
+                let node_id = self.graph.create_node(
+                    NodeType::new(&fnode.node_type),
+                    fnode.id.clone(),
+                );
+                self.node_name_to_id.insert(fnode.id.clone(), node_id);
+                nodes_added += 1;
+            }
         }
-        result
+
+        for fedge in &fragment_edges {
+            let from_id = *self.node_name_to_id
+                .entry(fedge.from.clone())
+                .or_insert_with(|| {
+                    self.graph.create_node(NodeType::new("unknown"), fedge.from.clone())
+                });
+
+            let to_id = *self.node_name_to_id
+                .entry(fedge.to.clone())
+                .or_insert_with(|| {
+                    self.graph.create_node(NodeType::new("unknown"), fedge.to.clone())
+                });
+
+            let relation = parse_relation(&fedge.relation);
+            let confidence = parse_confidence(&fedge.confidence);
+            let provenance = Provenance::new(
+                fedge.attributes.get("tool").cloned().unwrap_or_default(),
+                fedge.attributes.get("tool_version").cloned().unwrap_or_default(),
+                trace_id,
+            );
+
+            self.graph.create_edge(from_id, to_id, relation, confidence, provenance);
+            edges_added += 1;
+        }
+
+        (nodes_added, edges_added)
+    }
+
+    pub fn graph(&self) -> &Graph {
+        &self.graph
+    }
+
+    pub fn node_name_to_id(&self, name: &str) -> Option<NodeId> {
+        self.node_name_to_id.get(name).map(|r| *r)
+    }
+
+    pub fn graph_stats(&self) -> (usize, usize) {
+        (self.graph.node_count(), self.graph.edge_count())
+    }
+}
+
+fn parse_relation(s: &str) -> Relation {
+    match s {
+        "calls" => Relation::Calls,
+        "points_to" | "pointsto" => Relation::PointsTo,
+        "returns_to" => Relation::ReturnsTo,
+        "parameter_to" => Relation::ParameterTo,
+        "argument_to" => Relation::ArgumentTo,
+        "field_access" => Relation::FieldAccess,
+        "data_flow" => Relation::DataFlow,
+        "control_flow" => Relation::ControlFlow,
+        "alias" => Relation::Alias,
+        "contains" => Relation::Contains,
+        "references" => Relation::References,
+        _ => Relation::Custom(0),
+    }
+}
+
+fn parse_confidence(s: &str) -> Confidence {
+    match s {
+        "accurate" => Confidence::Accurate,
+        "must" => Confidence::Must,
+        "may" => Confidence::May,
+        "must_not" => Confidence::MustNot,
+        "probably" => Confidence::Probably,
+        _ => Confidence::May,
     }
 }
 
@@ -151,8 +290,6 @@ pub struct Orchestrator {
     tasks: DashMap<String, TaskState>,
     pending_tasks_by_worker: DashMap<String, Vec<String>>,
     outbound_tx: broadcast::Sender<OutboundEvent>,
-    graph: Arc<Graph>,
-    node_name_to_id: DashMap<String, NodeId>,
 }
 
 impl Orchestrator {
@@ -165,8 +302,6 @@ impl Orchestrator {
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
             outbound_tx,
-            graph: Arc::new(Graph::new()),
-            node_name_to_id: DashMap::new(),
         }
     }
 
@@ -179,8 +314,6 @@ impl Orchestrator {
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
             outbound_tx,
-            graph: Arc::new(Graph::new()),
-            node_name_to_id: DashMap::new(),
         }
     }
 
@@ -193,11 +326,12 @@ impl Orchestrator {
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
             outbound_tx,
-            graph: Arc::new(Graph::new()),
-            node_name_to_id: DashMap::new(),
         }
     }
 
+    pub fn blackboard(&self) -> Arc<GlobalBlackboard> {
+        self.blackboard.clone()
+    }
 
     pub async fn run(mut self) {
         log::info!(target: "aunic::orchestrator", "[ORCHESTRATOR] Starting event loop");
@@ -205,7 +339,6 @@ impl Orchestrator {
             match event {
                 OrchestrationEvent::WorkerConnected { worker_id, channel } => {
                     log::info!(target: "aunic::orchestrator", "[WORKER] {} connected", worker_id);
-                    log::info!(target: "aunic::orchestrator", "outbound_tx len: {}", self.outbound_tx.len());
                     self.worker_channels.insert(worker_id.clone(), channel);
                     self.process_pending_tasks(&worker_id).await;
                     let _ = self.outbound_tx.send(OutboundEvent::WorkerConnected {
@@ -213,13 +346,12 @@ impl Orchestrator {
                     });
                 }
                 OrchestrationEvent::WorkerReady { worker_id } => {
-
                     let _ = self.outbound_tx.send(OutboundEvent::WorkerReady {
                         worker_id: worker_id.clone(),
                     });
                 }
                 OrchestrationEvent::TaskCompleted { worker_id, trace_id, result } => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE] Task completed by worker {} with result: {}", trace_id, worker_id, result);
+                    log::info!(target: "aunic::orchestrator", "[TASK:{}] completed by worker {} with result: {:?}", trace_id, worker_id, result);
                     self.handle_task_completed(trace_id.clone(), result.clone()).await;
                     let _ = self.outbound_tx.send(OutboundEvent::TaskCompleted {
                         worker_id,
@@ -228,32 +360,38 @@ impl Orchestrator {
                     });
                 }
                 OrchestrationEvent::TaskYield { worker_id, trace_id, yield_reason } => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE] Task yielded by worker {} (reason: {})", trace_id, worker_id, yield_reason);
+                    log::info!(target: "aunic::orchestrator", "[TASK:{}] yielded by worker {} (reason: {})", trace_id, worker_id, yield_reason);
                     self.handle_task_yield(trace_id, yield_reason).await;
                 }
-                OrchestrationEvent::SubmitTask { worker_id, trace_id, interaction, params, reply_to } => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] [SUBMIT] Submitting task from worker {} (interaction: {}, params: {:?})", trace_id, worker_id, interaction, params);
-                    self.handle_submit_task(&worker_id, &trace_id, &interaction, &params, reply_to).await;
+                OrchestrationEvent::GraphFragmentReceived { worker_id, trace_id, nodes, edges } => {
+                    let (n, e) = self.blackboard.merge_fragment(&trace_id, nodes, edges);
+                    log::info!(target: "aunic::orchestrator", "[GRAPH] Fragment from worker {} trace {}: +{} nodes, +{} edges", worker_id, trace_id, n, e);
+                    let (total_nodes, total_edges) = self.blackboard.graph_stats();
+                    let _ = self.outbound_tx.send(OutboundEvent::GraphFragmentReceived {
+                        worker_id,
+                        trace_id,
+                        node_count: n,
+                        edge_count: e,
+                    });
+                    let _ = self.outbound_tx.send(OutboundEvent::GraphUpdated {
+                        node_count: total_nodes,
+                        edge_count: total_edges,
+                    });
+                }
+                OrchestrationEvent::SubmitTask { worker_id, trace_id, interaction_type, parameters, reply_to } => {
+                    log::info!(target: "aunic::orchestrator", "[TASK:{}] submitting to worker {} (interaction: {}, params: {:?})", trace_id, worker_id, interaction_type, parameters);
+                    self.handle_submit_task(&worker_id, &trace_id, &interaction_type, &parameters, reply_to).await;
                     let _ = self.outbound_tx.send(OutboundEvent::TaskStarted {
                         worker_id,
                         trace_id,
-                        interaction,
+                        interaction_type,
                     });
                 }
                 OrchestrationEvent::ResumeTask { worker_id, trace_id, target_function } => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] [RESUME] Resuming task on worker {} -> {}", trace_id, worker_id, target_function);
+                    log::info!(target: "aunic::orchestrator", "[TASK:{}] resuming on worker {} -> {}", trace_id, worker_id, target_function);
                     self.handle_resume_task(&worker_id, &trace_id, &target_function).await;
                 }
-                OrchestrationEvent::EdgeDiscovered { from_node, to_node, relation, confidence, provenance } => {
-                    log::info!(target: "aunic::orchestrator", "[GRAPH] Edge discovered: {} -> {} ({:?})", from_node, to_node, relation);
-                    self.handle_edge_discovered(from_node, to_node, relation, confidence, provenance).await;
-                }
-                OrchestrationEvent::NodeDiscovered { node_type, node_name } => {
-                    log::info!(target: "aunic::orchestrator", "[GRAPH] Node discovered: {} ({:?})", node_name, node_type);
-                    self.handle_node_discovered(node_type, node_name).await;
-                }
                 OrchestrationEvent::GraphQuery { query_type, reply_to } => {
-                    log::info!(target: "aunic::orchestrator", "[GRAPH] Query received: {:?}", query_type);
                     self.handle_graph_query(query_type, reply_to).await;
                 }
                 OrchestrationEvent::Shutdown => {
@@ -267,57 +405,50 @@ impl Orchestrator {
     fn task_state_transition(&self, trace_id: &str, from_state: Option<&'static str>, to_state: &'static str, reason: &str) {
         match from_state {
             Some(from) => {
-                log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE_TRANSITION] {} -> {} ({})", trace_id, from, to_state, reason);
+                log::info!(target: "aunic::orchestrator", "[TASK:{}] {} -> {} ({})", trace_id, from, to_state, reason);
             }
             None => {
-                log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE_TRANSITION] (none) -> {} ({})", trace_id, to_state, reason);
+                log::info!(target: "aunic::orchestrator", "[TASK:{}] (none) -> {} ({})", trace_id, to_state, reason);
             }
         }
     }
 
     fn task_removed(&self, trace_id: &str, reason: &str) {
-        log::info!(target: "aunic::orchestrator", "[TASK:{}] [REMOVED] Task removed from map ({})", trace_id, reason);
+        log::info!(target: "aunic::orchestrator", "[TASK:{}] removed ({})", trace_id, reason);
     }
 
     async fn handle_submit_task(
         &self,
         worker_id: &str,
         trace_id: &str,
-        interaction: &str,
-        params: &[String],
-        reply_to: oneshot::Sender<String>,
+        interaction_type: &str,
+        parameters: &std::collections::HashMap<String, String>,
+        reply_to: oneshot::Sender<TaskResult>,
     ) {
-        log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE] Creating task (worker: {}, interaction: {})", trace_id, worker_id, interaction);
-
         let (worker_alive, interaction_config) = {
             let mut manager = self.worker_manager.lock().await;
             let alive = manager.is_worker_alive(worker_id);
-            let config = manager.get_interaction(worker_id, interaction).cloned();
+            let config = manager.get_interaction(worker_id, interaction_type).cloned();
             (alive, config)
         };
 
         if interaction_config.is_none() {
             self.task_state_transition(trace_id, None, "failed", "interaction not found");
-            log::error!(target: "aunic::orchestrator", "[TASK:{}] [STATE:failed] Interaction '{}' not found for worker '{}'", trace_id, interaction, worker_id);
             self.tasks.insert(trace_id.to_string(), TaskState::Failed {
                 worker_id: worker_id.to_string(),
                 reply_to,
-                error: format!("Interaction '{}' not found", interaction),
+                error: format!("Interaction '{}' not found", interaction_type),
                 context: format!("worker_id={}, trace_id={}", worker_id, trace_id),
             });
             return;
         }
 
         if !worker_alive {
-            log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE] Worker {} not alive, spawning...", trace_id, worker_id);
             let mut manager = self.worker_manager.lock().await;
             match manager.spawn_worker_if_needed(worker_id) {
-                Ok(worker_id_str) => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE] Worker {} spawned/verified: {}", trace_id, worker_id, worker_id_str);
-                }
+                Ok(_) => {}
                 Err(e) => {
                     self.task_state_transition(trace_id, None, "failed", "worker spawn failed");
-                    log::error!(target: "aunic::orchestrator", "[TASK:{}] [STATE:failed] Failed to spawn worker: {}", trace_id, e);
                     self.tasks.insert(trace_id.to_string(), TaskState::Failed {
                         worker_id: worker_id.to_string(),
                         reply_to,
@@ -330,11 +461,8 @@ impl Orchestrator {
         }
 
         if let Some(channel) = self.worker_channels.get(worker_id) {
-            log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE] Worker channel found, sending task directly", trace_id);
-            self.send_task_to_channel(worker_id, trace_id, interaction, params, reply_to, &channel).await;
+            self.send_task_to_channel(worker_id, trace_id, interaction_type, parameters, reply_to, &channel).await;
         } else {
-            log::warn!(target: "aunic::orchestrator", "[TASK:{}] [STATE:waiting_for_connection] Worker channel not found, queuing task", trace_id);
-
             let (connection_notifier, connection_rx) = oneshot::channel();
 
             self.task_state_transition(trace_id, None, "waiting_for_connection", "worker channel not ready");
@@ -342,8 +470,8 @@ impl Orchestrator {
                 worker_id: worker_id.to_string(),
                 reply_to,
                 connection_notifier,
-                interaction: interaction.to_string(),
-                params: params.to_vec(),
+                interaction_type: interaction_type.to_string(),
+                parameters: parameters.clone(),
             });
 
             self.pending_tasks_by_worker
@@ -353,11 +481,8 @@ impl Orchestrator {
 
             let trace_id_clone = trace_id.to_string();
             tokio::spawn(async move {
-                if connection_rx.await.is_ok() {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE] Connection notified for pending task", trace_id_clone);
-                } else {
-                    log::warn!(target: "aunic::orchestrator", "[TASK:{}] [STATE] Connection notification failed", trace_id_clone);
-                }
+                let _ = connection_rx.await;
+                log::info!(target: "aunic::orchestrator", "[TASK:{}] Connection notified for pending task", trace_id_clone);
             });
         }
     }
@@ -366,31 +491,24 @@ impl Orchestrator {
         &self,
         worker_id: &str,
         trace_id: &str,
-        interaction: &str,
-        params: &[String],
-        reply_to: oneshot::Sender<String>,
+        interaction_type: &str,
+        parameters: &std::collections::HashMap<String, String>,
+        reply_to: oneshot::Sender<TaskResult>,
         channel: &mpsc::Sender<Result<OrchestrationMessage, tonic::Status>>,
     ) {
-        let function_signature = if params.is_empty() {
-            interaction.to_string()
-        } else {
-            format!("{}:{}", interaction, params.join(","))
-        };
-
-        log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE:sending] Sending to worker {} (function: {})", trace_id, worker_id, function_signature);
+        log::info!(target: "aunic::orchestrator", "[TASK:{}] sending to worker {} (interaction: {}, params: {:?})", trace_id, worker_id, interaction_type, parameters);
 
         let msg = OrchestrationMessage {
             trace_id: trace_id.to_string(),
             payload: Some(crate::pb::orchestration_message::Payload::StartTask(crate::pb::StartTaskCommand {
-                function_signature,
-                project_path: ".".to_string(),
+                interaction_type: interaction_type.to_string(),
+                parameters: parameters.clone(),
             })),
         };
 
         match channel.send(Ok(msg)).await {
             Ok(()) => {
                 self.task_state_transition(trace_id, None, "waiting_for_response", "task sent to worker");
-                log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE:waiting_for_response] Task sent successfully, awaiting response", trace_id);
                 self.tasks.insert(trace_id.to_string(), TaskState::WaitingForResponse {
                     worker_id: worker_id.to_string(),
                     reply_to,
@@ -398,12 +516,11 @@ impl Orchestrator {
             }
             Err(e) => {
                 self.task_state_transition(trace_id, None, "failed", "channel send failed");
-                log::error!(target: "aunic::orchestrator", "[TASK:{}] [STATE:failed] Failed to send task: {}", trace_id, e);
                 self.tasks.insert(trace_id.to_string(), TaskState::Failed {
                     worker_id: worker_id.to_string(),
                     reply_to,
                     error: format!("Channel send failed: {}", e),
-                    context: format!("worker_id={}, trace_id={}, interaction={}, stage=send", worker_id, trace_id, interaction),
+                    context: format!("worker_id={}, trace_id={}, interaction_type={}", worker_id, trace_id, interaction_type),
                 });
             }
         }
@@ -415,117 +532,84 @@ impl Orchestrator {
             None => return,
         };
 
-        log::info!(target: "aunic::orchestrator", "[WORKER:{}] [PENDING] Processing {} pending tasks: {:?}", worker_id, pending_trace_ids.len(), pending_trace_ids);
+        log::info!(target: "aunic::orchestrator", "[WORKER:{}] Processing {} pending tasks", worker_id, pending_trace_ids.len());
 
         if let Some(channel) = self.worker_channels.get(worker_id) {
             for trace_id in pending_trace_ids {
                 let mut task_state = match self.tasks.get_mut(&trace_id) {
                     Some(state) => state,
-                    None => {
-                        log::warn!(target: "aunic::orchestrator", "[TASK:{}] [ERROR] Task not found in tasks map", trace_id);
-                        continue;
-                    }
+                    None => continue,
                 };
 
                 if !task_state.is_waiting_for_connection() {
-                    log::warn!(target: "aunic::orchestrator", "[TASK:{}] [STATE] Task is not in WaitingForConnection state (current: {})", trace_id, task_state.state_name());
                     continue;
                 }
 
-                let (reply_to, connection_notifier, interaction, params) = match std::mem::replace(&mut *task_state, TaskState::Failed {
+                let (reply_to, connection_notifier, interaction_type, parameters) = match std::mem::replace(&mut *task_state, TaskState::Failed {
                     worker_id: worker_id.to_string(),
                     reply_to: oneshot::channel().0,
                     error: "state machine error".to_string(),
                     context: trace_id.clone(),
                 }) {
-                    TaskState::WaitingForConnection { worker_id: _, reply_to, connection_notifier, interaction, params } => (reply_to, connection_notifier, interaction, params),
+                    TaskState::WaitingForConnection { worker_id: _, reply_to, connection_notifier, interaction_type, parameters } => (reply_to, connection_notifier, interaction_type, parameters),
                     _ => unreachable!(),
                 };
-
-                let function_signature = if params.is_empty() {
-                    interaction.clone()
-                } else {
-                    format!("{}:{}", interaction, params.join(","))
-                };
-
-                log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE:sending] Sending pending task (function: {})", trace_id, function_signature);
 
                 let msg = OrchestrationMessage {
                     trace_id: trace_id.clone(),
                     payload: Some(crate::pb::orchestration_message::Payload::StartTask(crate::pb::StartTaskCommand {
-                        function_signature,
-                        project_path: ".".to_string(),
+                        interaction_type: interaction_type.clone(),
+                        parameters: parameters.clone(),
                     })),
                 };
 
                 match channel.send(Ok(msg)).await {
                     Ok(()) => {
                         let _ = connection_notifier.send(());
-                        self.task_state_transition(&trace_id, Some("waiting_for_connection"), "waiting_for_response", "pending task sent after connection");
+                        self.task_state_transition(&trace_id, Some("waiting_for_connection"), "waiting_for_response", "pending task sent");
                         *task_state = TaskState::WaitingForResponse {
                             worker_id: worker_id.to_string(),
                             reply_to,
                         };
-                        log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE:waiting_for_response] Pending task sent successfully", trace_id);
                     }
                     Err(e) => {
-                        self.task_state_transition(&trace_id, Some("waiting_for_connection"), "failed", "channel send failed after connection");
-                        log::error!(target: "aunic::orchestrator", "[TASK:{}] [STATE:failed] Failed to send pending task: {}", trace_id, e);
+                        self.task_state_transition(&trace_id, Some("waiting_for_connection"), "failed", "channel send failed");
                         *task_state = TaskState::Failed {
                             worker_id: worker_id.to_string(),
                             reply_to,
-                            error: format!("Channel send failed after connection: {}", e),
-                            context: format!("worker_id={}, trace_id={}, stage=pending_send", worker_id, trace_id),
+                            error: format!("Channel send failed: {}", e),
+                            context: format!("worker_id={}, trace_id={}", worker_id, trace_id),
                         };
                     }
                 }
             }
-        } else {
-            log::error!(target: "aunic::orchestrator", "[WORKER:{}] [ERROR] Worker channel not found after WorkerConnected event", worker_id);
         }
     }
 
-    async fn handle_task_completed(&self, trace_id: String, result: String) {
-        log::info!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE] Task completing, storing result in blackboard", trace_id);
-        self.blackboard.set(trace_id.clone(), result.clone());
+    async fn handle_task_completed(&self, trace_id: String, result: TaskResult) {
+        self.blackboard.set(trace_id.clone(), format!("{:?}", result));
 
         if let Some((_, state)) = self.tasks.remove(&trace_id) {
-            let state_name = state.state_name();
-            log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE:{}] Found task in task map, sending response", trace_id, state_name);
-
             match state {
-                TaskState::WaitingForResponse { worker_id, reply_to } => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:completed] Task completed successfully (worker: {}), sending response: {}", trace_id, worker_id, result);
+                TaskState::WaitingForResponse { worker_id: _, reply_to } => {
                     let _ = reply_to.send(result);
                 }
-                TaskState::Yielded { worker_id, reply_to, yield_reason, context } => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:completed] Yielded task completed (worker: {}) with result: {} (yield_reason: {}, context: {})", trace_id, worker_id, result, yield_reason, context);
+                TaskState::Yielded { worker_id: _, reply_to, .. } => {
                     let _ = reply_to.send(result);
                 }
-                TaskState::WaitingForConnection { worker_id, reply_to, .. } => {
-                    log::error!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:error] Task completed but is still in WaitingForConnection state (worker: {})", trace_id, worker_id);
-                    let _ = reply_to.send(format!("Error: task completed while waiting for connection"));
+                TaskState::WaitingForConnection { worker_id: _, reply_to, .. } => {
+                    let _ = reply_to.send(TaskResult::Error("task completed while waiting for connection".to_string()));
                 }
-                TaskState::Failed { worker_id, reply_to, error, context } => {
-                    log::error!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:error] Task received completion but already failed (worker: {}). Error: {}, Context: {}", trace_id, worker_id, error, context);
-                    let _ = reply_to.send(format!("Error: task already failed - {} (context: {})", error, context));
+                TaskState::Failed { worker_id: _, reply_to, .. } => {
+                    let _ = reply_to.send(TaskResult::Error("task already failed".to_string()));
                 }
             }
-
             self.task_removed(&trace_id, "task completed");
-        } else {
-            // log::warn!(target: "aunic::orchestrator", "{:?}", self.tasks.iter().map(|e| (e.key().clone(), e.value().state_name().to_string())).collect::<Vec<_>>());
-            log::warn!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:warning] Task completed but not found in task map", trace_id);
         }
     }
 
     async fn handle_task_yield(&self, trace_id: String, yield_reason: String) {
-        log::info!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:yielding] Task yielding (reason: {})", trace_id, yield_reason);
-
         if let Some(mut state) = self.tasks.get_mut(&trace_id) {
-            let current_state_name = state.state_name();
-            log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE:{}] Current state before yield", trace_id, current_state_name);
-
             let (reply_to, context, worker_id) = match std::mem::replace(&mut *state, TaskState::Failed {
                 worker_id: "unknown".to_string(),
                 reply_to: oneshot::channel().0,
@@ -534,27 +618,17 @@ impl Orchestrator {
             }) {
                 TaskState::WaitingForResponse { worker_id, reply_to } => (reply_to, self.blackboard.get(&trace_id).unwrap_or_default(), worker_id),
                 TaskState::Yielded { worker_id, reply_to, yield_reason: _, context } => (reply_to, context, worker_id),
-                _ => {
-                    log::error!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:error] Task yielded but not in correct state (current: {})", trace_id, current_state_name);
-                    return;
-                }
+                _ => return,
             };
 
             self.blackboard.set(format!("{}_yield", trace_id), yield_reason.clone());
 
-            log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE:yielded] Task state changed (yield_reason: {}, context: {})", trace_id, yield_reason, context);
-
-            self.task_state_transition(&trace_id, Some(current_state_name), "yielded", &format!("yield_reason={}", yield_reason));
             *state = TaskState::Yielded {
                 worker_id,
                 reply_to,
                 yield_reason: yield_reason.clone(),
                 context: context.clone(),
             };
-
-            log::info!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:yielded] Task now waiting for resume", trace_id);
-        } else {
-            log::warn!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:warning] Task yielded but not found in task map", trace_id);
         }
     }
 
@@ -564,8 +638,6 @@ impl Orchestrator {
         trace_id: &str,
         target_function: &str,
     ) {
-        log::info!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:resuming] Sending resume command to worker {} (target: {})", trace_id, worker_id, target_function);
-
         if let Some(channel) = self.worker_channels.get(worker_id) {
             let msg = OrchestrationMessage {
                 trace_id: trace_id.to_string(),
@@ -576,89 +648,22 @@ impl Orchestrator {
 
             match channel.send(Ok(msg)).await {
                 Ok(()) => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:resuming] Resume command sent successfully", trace_id);
-
                     if let Some(mut state) = self.tasks.get_mut(trace_id) {
-                        let current_state = state.state_name();
                         if let TaskState::Yielded { worker_id, reply_to, .. } = std::mem::replace(&mut *state, TaskState::Failed {
                             worker_id: worker_id.to_string(),
                             reply_to: oneshot::channel().0,
                             error: "state machine error".to_string(),
                             context: trace_id.to_string(),
                         }) {
-                            self.task_state_transition(trace_id, Some(current_state), "waiting_for_response", "task resumed");
-                            log::info!(target: "aunic::orchestrator", "[TASK:{}] [STATE:waiting_for_response] Task state updated from {} to WaitingForResponse (worker: {})", trace_id, current_state, worker_id);
                             *state = TaskState::WaitingForResponse { worker_id, reply_to };
-                        } else {
-                            log::warn!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:warning] Task is not in Yielded state (current: {})", trace_id, current_state);
                         }
                     }
                 }
                 Err(e) => {
-                    log::error!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:error] Failed to send resume command: {}", trace_id, e);
+                    log::error!(target: "aunic::orchestrator", "[TASK:{}] Failed to send resume: {}", trace_id, e);
                 }
             }
-        } else {
-            log::error!(target: "aunic::orchestrator", "[TASK:{}] [LIFECYCLE:error] Worker channel not found for resume: {}", trace_id, worker_id);
         }
-    }
-
-    async fn handle_node_discovered(
-        &self,
-        node_type: NodeType,
-        node_name: String,
-    ) {
-        if !self.node_name_to_id.contains_key(&node_name) {
-            let node_id = self.graph.create_node(node_type.clone(), node_name.clone());
-            self.node_name_to_id.insert(node_name.clone(), node_id);
-            
-            log::info!(target: "aunic::orchestrator", "[GRAPH] Created node: {} (id: {:?})", node_name, node_id);
-            
-            let _ = self.outbound_tx.send(OutboundEvent::GraphUpdated {
-                node_count: self.graph.node_count(),
-                edge_count: self.graph.edge_count(),
-            });
-        }
-    }
-
-    async fn handle_edge_discovered(
-        &self,
-        from_node: String,
-        to_node: String,
-        relation: Relation,
-        confidence: Confidence,
-        provenance: Provenance,
-    ) {
-        let from_id = if let Some(id) = self.node_name_to_id.get(&from_node) {
-            *id
-        } else {
-            let id = self.graph.create_node(NodeType::new("unknown"), from_node.clone());
-            self.node_name_to_id.insert(from_node.clone(), id);
-            id
-        };
-
-        let to_id = if let Some(id) = self.node_name_to_id.get(&to_node) {
-            *id
-        } else {
-            let id = self.graph.create_node(NodeType::new("unknown"), to_node.clone());
-            self.node_name_to_id.insert(to_node.clone(), id);
-            id
-        };
-
-        self.graph.create_edge(from_id, to_id, relation, confidence, provenance.clone());
-        
-        log::info!(target: "aunic::orchestrator", "[GRAPH] Created edge: {} -> {}", from_node, to_node);
-        
-        let _ = self.outbound_tx.send(OutboundEvent::EdgeDiscovered {
-            from_node,
-            to_node,
-            relation: provenance.tool_name,
-        });
-        
-        let _ = self.outbound_tx.send(OutboundEvent::GraphUpdated {
-            node_count: self.graph.node_count(),
-            edge_count: self.graph.edge_count(),
-        });
     }
 
     async fn handle_graph_query(
@@ -666,35 +671,50 @@ impl Orchestrator {
         query_type: GraphQueryType,
         reply_to: oneshot::Sender<GraphQueryResult>,
     ) {
+        let graph = self.blackboard.graph();
         let result = match query_type {
             GraphQueryType::AllNodes => {
-                GraphQueryResult::Nodes {
-                    nodes: self.graph.all_nodes(),
-                }
+                GraphQueryResult::Nodes { nodes: graph.all_nodes() }
+            }
+            GraphQueryType::AllEdges => {
+                GraphQueryResult::Edges { edges: graph.all_edges() }
             }
             GraphQueryType::NodeById { id } => {
-                match self.graph.get_node(id) {
+                match graph.get_node(id) {
                     Some(node) => GraphQueryResult::Nodes { nodes: vec![node] },
                     None => GraphQueryResult::Empty,
                 }
             }
             GraphQueryType::Successors { node_id } => {
-                GraphQueryResult::NodeIds {
-                    ids: self.graph.successors(node_id),
-                }
+                GraphQueryResult::NodeIds { ids: graph.successors(node_id) }
             }
             GraphQueryType::Predecessors { node_id } => {
-                GraphQueryResult::NodeIds {
-                    ids: self.graph.predecessors(node_id),
-                }
+                GraphQueryResult::NodeIds { ids: graph.predecessors(node_id) }
             }
             GraphQueryType::NodesByType { node_type } => {
-                GraphQueryResult::Nodes {
-                    nodes: self.graph.find_nodes_by_type(&node_type),
+                GraphQueryResult::Nodes { nodes: graph.find_nodes_by_type(&node_type) }
+            }
+            GraphQueryType::NodeByName { name } => {
+                match self.blackboard.node_name_to_id(&name) {
+                    Some(id) => match graph.get_node(id) {
+                        Some(node) => GraphQueryResult::Nodes { nodes: vec![node] },
+                        None => GraphQueryResult::Empty,
+                    },
+                    None => GraphQueryResult::Empty,
+                }
+            }
+            GraphQueryType::EdgesByRelation { relation } => {
+                let rel = parse_relation(&relation);
+                GraphQueryResult::Edges { edges: graph.find_edges_by_relation(rel) }
+            }
+            GraphQueryType::Stats => {
+                GraphQueryResult::Stats {
+                    node_count: graph.node_count(),
+                    edge_count: graph.edge_count(),
                 }
             }
         };
-        
+
         let _ = reply_to.send(result);
     }
 }

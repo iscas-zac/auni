@@ -14,7 +14,7 @@ pub mod analysis_task;
 pub use grpc_server::GrpcServer;
 pub use logger::init_logger;
 pub use worker_manager::{WorkerManager, ToolConfig, InteractionConfig, WorkerInfo, WorkerStatus};
-pub use orchestrator::{Orchestrator, OrchestrationEvent, GlobalBlackboard, OutboundEvent, GraphQueryType, GraphQueryResult};
+pub use orchestrator::{Orchestrator, OrchestrationEvent, GlobalBlackboard, OutboundEvent, GraphQueryType, GraphQueryResult, TaskResult, FragmentNode, FragmentEdge};
 pub use lsp_server::LspServer;
 pub use lsp_server::ActionContext;
 pub use lsp_server::NotificationSender;

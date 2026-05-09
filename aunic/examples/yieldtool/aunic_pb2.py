@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0b\x61unic.proto\x12\x05\x61unic\"\xc1\x01\n\rWorkerMessage\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12#\n\x05ready\x18\x02 \x01(\x0b\x32\x12.aunic.WorkerReadyH\x00\x12!\n\x05yield\x18\x03 \x01(\x0b\x32\x10.aunic.TaskYieldH\x00\x12)\n\tcompleted\x18\x04 \x01(\x0b\x32\x14.aunic.TaskCompletedH\x00\x12\x1f\n\x03log\x18\x05 \x01(\x0b\x32\x10.aunic.WorkerLogH\x00\x42\t\n\x07payload\"\xbf\x01\n\x14OrchestrationMessage\x12\x10\n\x08trace_id\x18\x01 \x01(\t\x12-\n\nstart_task\x18\x02 \x01(\x0b\x32\x17.aunic.StartTaskCommandH\x00\x12/\n\x0bresume_task\x18\x03 \x01(\x0b\x32\x18.aunic.ResumeTaskCommandH\x00\x12*\n\x08shutdown\x18\x04 \x01(\x0b\x32\x16.aunic.ShutdownCommandH\x00\x42\t\n\x07payload\"D\n\x0bWorkerReady\x12\x16\n\x0e\x65ngine_version\x18\x01 \x01(\t\x12\x1d\n\x15max_concurrrent_tasks\x18\x02 \x01(\x05\"D\n\x10StartTaskCommand\x12\x1a\n\x12\x66unction_signature\x18\x01 \x01(\t\x12\x14\n\x0cproject_path\x18\x02 \x01(\t\"M\n\tTaskYield\x12\x10\n\x08trace_id\x18\x01 \x01(\t\x12\x18\n\x10\x63urrent_function\x18\x02 \x01(\t\x12\x14\n\x0cyield_reason\x18\x03 \x01(\t\",\n\x11ResumeTaskCommand\x12\x17\n\x0ftarget_function\x18\x01 \x01(\t\"1\n\rTaskCompleted\x12\x10\n\x08trace_id\x18\x01 \x01(\t\x12\x0e\n\x06result\x18\x02 \x01(\t\"!\n\x0fShutdownCommand\x12\x0e\n\x06reason\x18\x01 \x01(\t\"q\n\tWorkerLog\x12(\n\x05level\x18\x01 \x01(\x0e\x32\x19.aunic.WorkerLog.LogLevel\x12\x0f\n\x07message\x18\x02 \x01(\t\")\n\x08LogLevel\x12\x08\n\x04INFO\x10\x00\x12\x08\n\x04WARN\x10\x01\x12\t\n\x05\x45RROR\x10\x02\x32^\n\x14\x41nalysisOrchestrator\x12\x46\n\rConnectWorker\x12\x14.aunic.WorkerMessage\x1a\x1b.aunic.OrchestrationMessage(\x01\x30\x01\x42\r\n\tcom.aunicP\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0b\x61unic.proto\x12\x05\x61unic\"\xeb\x01\n\rWorkerMessage\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12#\n\x05ready\x18\x02 \x01(\x0b\x32\x12.aunic.WorkerReadyH\x00\x12!\n\x05yield\x18\x03 \x01(\x0b\x32\x10.aunic.TaskYieldH\x00\x12(\n\x08\x66ragment\x18\x04 \x01(\x0b\x32\x14.aunic.GraphFragmentH\x00\x12)\n\tcompleted\x18\x05 \x01(\x0b\x32\x14.aunic.TaskCompletedH\x00\x12\x1f\n\x03log\x18\x06 \x01(\x0b\x32\x10.aunic.WorkerLogH\x00\x42\t\n\x07payload\"Y\n\rGraphFragment\x12\x10\n\x08trace_id\x18\x01 \x01(\t\x12\x1a\n\x05nodes\x18\x02 \x03(\x0b\x32\x0b.aunic.Node\x12\x1a\n\x05\x65\x64ges\x18\x03 \x03(\x0b\x32\x0b.aunic.Edge\"\x89\x01\n\x04Node\x12\n\n\x02id\x18\x01 \x01(\t\x12\x11\n\tnode_type\x18\x02 \x01(\t\x12/\n\nattributes\x18\x06 \x03(\x0b\x32\x1b.aunic.Node.AttributesEntry\x1a\x31\n\x0f\x41ttributesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\xaa\x01\n\x04\x45\x64ge\x12\x0c\n\x04\x66rom\x18\x01 \x01(\t\x12\n\n\x02to\x18\x02 \x01(\t\x12\x10\n\x08relation\x18\x03 \x01(\t\x12\x12\n\nconfidence\x18\x04 \x01(\t\x12/\n\nattributes\x18\x05 \x03(\x0b\x32\x1b.aunic.Edge.AttributesEntry\x1a\x31\n\x0f\x41ttributesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\xbf\x01\n\x14OrchestrationMessage\x12\x10\n\x08trace_id\x18\x01 \x01(\t\x12-\n\nstart_task\x18\x02 \x01(\x0b\x32\x17.aunic.StartTaskCommandH\x00\x12/\n\x0bresume_task\x18\x03 \x01(\x0b\x32\x18.aunic.ResumeTaskCommandH\x00\x12*\n\x08shutdown\x18\x04 \x01(\x0b\x32\x16.aunic.ShutdownCommandH\x00\x42\t\n\x07payload\"D\n\x0bWorkerReady\x12\x16\n\x0e\x65ngine_version\x18\x01 \x01(\t\x12\x1d\n\x15max_concurrrent_tasks\x18\x02 \x01(\x05\"\x9c\x01\n\x10StartTaskCommand\x12\x18\n\x10interaction_type\x18\x01 \x01(\t\x12;\n\nparameters\x18\x02 \x03(\x0b\x32\'.aunic.StartTaskCommand.ParametersEntry\x1a\x31\n\x0fParametersEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"M\n\tTaskYield\x12\x10\n\x08trace_id\x18\x01 \x01(\t\x12\x18\n\x10\x63urrent_function\x18\x02 \x01(\t\x12\x14\n\x0cyield_reason\x18\x03 \x01(\t\",\n\x11ResumeTaskCommand\x12\x17\n\x0ftarget_function\x18\x01 \x01(\t\"^\n\rTaskCompleted\x12\x10\n\x08trace_id\x18\x01 \x01(\t\x12\x0f\n\x07success\x18\x02 \x01(\x08\x12\x15\n\rerror_message\x18\x03 \x01(\t\x12\x13\n\x0bsimple_text\x18\x04 \x01(\t\"!\n\x0fShutdownCommand\x12\x0e\n\x06reason\x18\x01 \x01(\t\"q\n\tWorkerLog\x12(\n\x05level\x18\x01 \x01(\x0e\x32\x19.aunic.WorkerLog.LogLevel\x12\x0f\n\x07message\x18\x02 \x01(\t\")\n\x08LogLevel\x12\x08\n\x04INFO\x10\x00\x12\x08\n\x04WARN\x10\x01\x12\t\n\x05\x45RROR\x10\x02\x32^\n\x14\x41nalysisOrchestrator\x12\x46\n\rConnectWorker\x12\x14.aunic.WorkerMessage\x1a\x1b.aunic.OrchestrationMessage(\x01\x30\x01\x42\r\n\tcom.aunicP\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,26 +32,44 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'aunic_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'\n\tcom.aunicP\001'
+  _globals['_NODE_ATTRIBUTESENTRY']._loaded_options = None
+  _globals['_NODE_ATTRIBUTESENTRY']._serialized_options = b'8\001'
+  _globals['_EDGE_ATTRIBUTESENTRY']._loaded_options = None
+  _globals['_EDGE_ATTRIBUTESENTRY']._serialized_options = b'8\001'
+  _globals['_STARTTASKCOMMAND_PARAMETERSENTRY']._loaded_options = None
+  _globals['_STARTTASKCOMMAND_PARAMETERSENTRY']._serialized_options = b'8\001'
   _globals['_WORKERMESSAGE']._serialized_start=23
-  _globals['_WORKERMESSAGE']._serialized_end=216
-  _globals['_ORCHESTRATIONMESSAGE']._serialized_start=219
-  _globals['_ORCHESTRATIONMESSAGE']._serialized_end=410
-  _globals['_WORKERREADY']._serialized_start=412
-  _globals['_WORKERREADY']._serialized_end=480
-  _globals['_STARTTASKCOMMAND']._serialized_start=482
-  _globals['_STARTTASKCOMMAND']._serialized_end=550
-  _globals['_TASKYIELD']._serialized_start=552
-  _globals['_TASKYIELD']._serialized_end=629
-  _globals['_RESUMETASKCOMMAND']._serialized_start=631
-  _globals['_RESUMETASKCOMMAND']._serialized_end=675
-  _globals['_TASKCOMPLETED']._serialized_start=677
-  _globals['_TASKCOMPLETED']._serialized_end=726
-  _globals['_SHUTDOWNCOMMAND']._serialized_start=728
-  _globals['_SHUTDOWNCOMMAND']._serialized_end=761
-  _globals['_WORKERLOG']._serialized_start=763
-  _globals['_WORKERLOG']._serialized_end=876
-  _globals['_WORKERLOG_LOGLEVEL']._serialized_start=835
-  _globals['_WORKERLOG_LOGLEVEL']._serialized_end=876
-  _globals['_ANALYSISORCHESTRATOR']._serialized_start=878
-  _globals['_ANALYSISORCHESTRATOR']._serialized_end=972
+  _globals['_WORKERMESSAGE']._serialized_end=258
+  _globals['_GRAPHFRAGMENT']._serialized_start=260
+  _globals['_GRAPHFRAGMENT']._serialized_end=349
+  _globals['_NODE']._serialized_start=352
+  _globals['_NODE']._serialized_end=489
+  _globals['_NODE_ATTRIBUTESENTRY']._serialized_start=440
+  _globals['_NODE_ATTRIBUTESENTRY']._serialized_end=489
+  _globals['_EDGE']._serialized_start=492
+  _globals['_EDGE']._serialized_end=662
+  _globals['_EDGE_ATTRIBUTESENTRY']._serialized_start=440
+  _globals['_EDGE_ATTRIBUTESENTRY']._serialized_end=489
+  _globals['_ORCHESTRATIONMESSAGE']._serialized_start=665
+  _globals['_ORCHESTRATIONMESSAGE']._serialized_end=856
+  _globals['_WORKERREADY']._serialized_start=858
+  _globals['_WORKERREADY']._serialized_end=926
+  _globals['_STARTTASKCOMMAND']._serialized_start=929
+  _globals['_STARTTASKCOMMAND']._serialized_end=1085
+  _globals['_STARTTASKCOMMAND_PARAMETERSENTRY']._serialized_start=1036
+  _globals['_STARTTASKCOMMAND_PARAMETERSENTRY']._serialized_end=1085
+  _globals['_TASKYIELD']._serialized_start=1087
+  _globals['_TASKYIELD']._serialized_end=1164
+  _globals['_RESUMETASKCOMMAND']._serialized_start=1166
+  _globals['_RESUMETASKCOMMAND']._serialized_end=1210
+  _globals['_TASKCOMPLETED']._serialized_start=1212
+  _globals['_TASKCOMPLETED']._serialized_end=1306
+  _globals['_SHUTDOWNCOMMAND']._serialized_start=1308
+  _globals['_SHUTDOWNCOMMAND']._serialized_end=1341
+  _globals['_WORKERLOG']._serialized_start=1343
+  _globals['_WORKERLOG']._serialized_end=1456
+  _globals['_WORKERLOG_LOGLEVEL']._serialized_start=1415
+  _globals['_WORKERLOG_LOGLEVEL']._serialized_end=1456
+  _globals['_ANALYSISORCHESTRATOR']._serialized_start=1458
+  _globals['_ANALYSISORCHESTRATOR']._serialized_end=1552
 # @@protoc_insertion_point(module_scope)
