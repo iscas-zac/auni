@@ -29,12 +29,28 @@ import java.util.concurrent.Executors;
 public class TaieWorker {
 
     private static final boolean DEBUG = Boolean.getBoolean("taie.worker.debug");
+    private static final int FRAGMENT_BATCH_SIZE = 3;
     private static final ExecutorService analysisExecutor = Executors.newCachedThreadPool();
 
     private static void debug(String msg) {
         if (DEBUG) {
             System.err.println("[DEBUG] " + msg);
             System.err.flush();
+        }
+    }
+
+    private static void sendFragmentBatched(AunicWorker worker, String traceId, List<Node> nodes, List<Edge> edges) {
+        for (int i = 0; i < nodes.size(); i += FRAGMENT_BATCH_SIZE) {
+            int end = Math.min(i + FRAGMENT_BATCH_SIZE, nodes.size());
+            List<Node> batch = nodes.subList(i, end);
+            worker.sendGraphFragment(traceId, new ArrayList<>(batch), new ArrayList<>());
+            debug("Sent node fragment " + (i / FRAGMENT_BATCH_SIZE + 1) + ": " + batch.size() + " nodes");
+        }
+        for (int i = 0; i < edges.size(); i += FRAGMENT_BATCH_SIZE) {
+            int end = Math.min(i + FRAGMENT_BATCH_SIZE, edges.size());
+            List<Edge> batch = edges.subList(i, end);
+            worker.sendGraphFragment(traceId, new ArrayList<>(), new ArrayList<>(batch));
+            debug("Sent edge fragment " + (i / FRAGMENT_BATCH_SIZE + 1) + ": " + batch.size() + " edges");
         }
     }
 
@@ -189,7 +205,7 @@ public class TaieWorker {
                     }
                 }
 
-                ((AunicWorker) context.getWorker()).sendGraphFragment(traceId, protoNodes, protoEdges);
+                sendFragmentBatched((AunicWorker) context.getWorker(), traceId, protoNodes, protoEdges);
 
                 return TaskCompleted.newBuilder()
                         .setSuccess(true)
@@ -240,7 +256,7 @@ public class TaieWorker {
                     }
                 }
 
-                ((AunicWorker) context.getWorker()).sendGraphFragment(traceId, protoNodes, new ArrayList<>());
+                sendFragmentBatched((AunicWorker) context.getWorker(), traceId, protoNodes, new ArrayList<>());
 
                 return TaskCompleted.newBuilder()
                         .setSuccess(true)
