@@ -10,10 +10,11 @@ pub mod multi_file_analyzer;
 pub mod graph;
 pub mod treesitter;
 pub mod analysis_task;
+pub mod internal_tool;
 
 pub use grpc_server::GrpcServer;
 pub use logger::init_logger;
-pub use worker_manager::{WorkerManager, ToolConfig, InteractionConfig, WorkerInfo, WorkerStatus};
+pub use worker_manager::{WorkerManager, ToolConfig, InteractionConfig, WorkerInfo, WorkerStatus, InternalTaskConfig, ToolMode};
 pub use orchestrator::{Orchestrator, OrchestrationEvent, GlobalBlackboard, OutboundEvent, GraphQueryType, GraphQueryResult, TaskResult, FragmentNode, FragmentEdge};
 pub use lsp_server::LspServer;
 pub use lsp_server::ActionContext;
@@ -24,8 +25,9 @@ pub use rust_analyzer::{RustFunctionParser, FunctionInfo, FunctionParameter, par
 pub use cross_function_analyzer::{CrossFunctionAnalyzer, FunctionAnalysis, AliasInfo, analyze_cross_function};
 pub use multi_file_analyzer::{MultiFileAnalyzer, VariableId, VariableOccurrence, FileSymbolInfo, FunctionSymbolInfo, VariableInfo};
 pub use graph::{Graph, Node, NodeId, NodeType, Edge, EdgeId, Relation, Confidence, Provenance};
-pub use treesitter::{JavaSourceAnalyzer, JavaMethodInfo, JavaClassInfo, JavaFieldInfo, SourceAnalyzer, JavaSourceAnalysisTask};
+pub use treesitter::{JavaSourceAnalyzer, JavaMethodInfo, JavaClassInfo, JavaFieldInfo, SourceAnalyzer, JavaSourceAnalysisTask, CppSourceAnalyzer, CFunctionInfo, CClassInfo, CppSourceAnalysisTask};
 pub use analysis_task::{AnalysisTask, AnalysisResult, NodeIndex, NodeMatcher, DefaultNodeMatcher, AnalysisTaskRunner, AnalysisTaskConfig, TaskType, NodeMatchResult, MatchConfidence, load_task_config_from_toml};
+pub use internal_tool::{InternalToolExecutor, InternalTaskResult, load_and_execute_internal_tools};
 
 pub mod pb {
     include!("pb/aunic.rs");

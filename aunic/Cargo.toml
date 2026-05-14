@@ -30,6 +30,8 @@ quote = "1.0"
 # Tree-sitter parsing
 tree-sitter = "0.26"
 tree-sitter-java-orchard = "0.3"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
 
 [build-dependencies]
 tonic-build = "0.12"
