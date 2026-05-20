@@ -1,15 +1,58 @@
-[tools.c_cpp_analyzer]
+[executors.c_cpp_analyzer]
 name = "c_cpp_analyzer"
 version = "0.1.0"
-mode = "internal"
-working_directory = "."
+type = "cpp"
 
-[[tools.c_cpp_analyzer.tasks]]
+[executors.c_cpp_analyzer.inputs]
+source = { name = "source", type = { SourceCode = { languages = ["c", "cpp"] } } }
+
+[executors.c_cpp_analyzer.outputs]
+nodes = { name = "nodes", type = { GraphNodes = { node_types = ["function", "class", "variable"] } } }
+edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "contains"] } } }
+
+[[executors.c_cpp_analyzer.tasks]]
 name = "parse-nativecalc"
 source = "examples/jni_example/c-src/nativecalc.c"
 language = "c"
 
-[[tools.c_cpp_analyzer.tasks]]
+[[executors.c_cpp_analyzer.tasks]]
 name = "parse-helper"
 source = "examples/jni_example/c-src/helper.cpp"
 language = "cpp"
+
+[executors.java_analyzer]
+name = "java_analyzer"
+version = "0.1.0"
+type = "java"
+
+[executors.java_analyzer.inputs]
+source = { name = "source", type = { SourceCode = { languages = ["java"] } } }
+
+[executors.java_analyzer.outputs]
+nodes = { name = "nodes", type = { GraphNodes = { node_types = ["method", "class", "field"] } } }
+edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "contains", "references"] } } }
+
+[[executors.java_analyzer.tasks]]
+name = "parse-NativeCalculator"
+source = "examples/jni_example/java-src/com/example/jni/NativeCalculator.java"
+language = "java"
+
+[[executors.java_analyzer.tasks]]
+name = "parse-DataProcessor"
+source = "examples/jni_example/java-src/com/example/jni/DataProcessor.java"
+language = "java"
+
+[executors.jni_linker]
+name = "jni_linker"
+version = "0.1.0"
+type = "jni_linker"
+
+[executors.jni_linker.inputs]
+methods = { name = "methods", type = { GraphNodes = { node_types = ["method"] } }, from = "java_analyzer" }
+functions = { name = "functions", type = { GraphNodes = { node_types = ["function"] } }, from = "c_cpp_analyzer" }
+
+[executors.jni_linker.outputs]
+jni_edges = { name = "jni_edges", type = { GraphEdges = { relations = ["calls"] } } }
+
+[[executors.jni_linker.tasks]]
+name = "link-jni"

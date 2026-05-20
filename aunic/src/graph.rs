@@ -207,6 +207,25 @@ impl Edge {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KShortestPathsResult {
+    pub paths: Vec<Vec<NodeId>>,
+    pub unreachable: bool,
+}
+
+impl KShortestPathsResult {
+    pub fn path_names(&self, graph: &Graph) -> Vec<Vec<String>> {
+        self.paths
+            .iter()
+            .map(|path| {
+                path.iter()
+                    .filter_map(|&id| graph.get_node(id).map(|n| n.name.clone()))
+                    .collect()
+            })
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EdgeId(pub u64);
 
@@ -581,6 +600,119 @@ impl Graph {
         
         visited
     }
+
+    pub fn find_k_shortest_paths(
+        &self,
+        from: NodeId,
+        to: NodeId,
+        k: usize,
+    ) -> KShortestPathsResult {
+        let first_path = match self.find_path(from, to) {
+            Some(p) => p,
+            None => {
+                return KShortestPathsResult {
+                    paths: Vec::new(),
+                    unreachable: true,
+                };
+            }
+        };
+
+        let mut a_paths: Vec<Vec<NodeId>> = vec![first_path];
+        let mut b_paths: Vec<(usize, Vec<NodeId>)> = Vec::new();
+
+        for path_idx in 1..k {
+            let prev_path = &a_paths[path_idx - 1];
+
+            for spur_index in 0..prev_path.len().saturating_sub(1) {
+                let spur_node = prev_path[spur_index];
+                let root_path: Vec<NodeId> = prev_path[..=spur_index].to_vec();
+
+                let mut removed_edges: HashSet<(NodeId, NodeId)> = HashSet::new();
+
+                for path in &a_paths {
+                    if path.len() > spur_index && path[..=spur_index] == root_path[..] {
+                        if spur_index + 1 < path.len() {
+                            removed_edges.insert((path[spur_index], path[spur_index + 1]));
+                        }
+                    }
+                }
+
+                let root_path_inner_nodes: HashSet<NodeId> =
+                    root_path[..root_path.len().saturating_sub(1)]
+                        .iter()
+                        .copied()
+                        .collect();
+
+                let spur_path = self.find_path_with_exclusions(
+                    spur_node,
+                    to,
+                    &removed_edges,
+                    &root_path_inner_nodes,
+                );
+
+                if let Some(sp) = spur_path {
+                    let mut total_path = root_path.clone();
+                    total_path.extend_from_slice(&sp[1..]);
+
+                    let cost = total_path.len();
+                    if !b_paths.iter().any(|(_, p)| *p == total_path) {
+                        b_paths.push((cost, total_path));
+                    }
+                }
+            }
+
+            if b_paths.is_empty() {
+                break;
+            }
+
+            b_paths.sort_by_key(|(c, _)| *c);
+            a_paths.push(b_paths.remove(0).1);
+        }
+
+        KShortestPathsResult {
+            paths: a_paths,
+            unreachable: false,
+        }
+    }
+
+    fn find_path_with_exclusions(
+        &self,
+        from: NodeId,
+        to: NodeId,
+        excluded_edges: &HashSet<(NodeId, NodeId)>,
+        excluded_nodes: &HashSet<NodeId>,
+    ) -> Option<Vec<NodeId>> {
+        use std::collections::VecDeque;
+
+        let mut visited = HashSet::new();
+        let mut queue: VecDeque<(NodeId, Vec<NodeId>)> = VecDeque::new();
+
+        visited.insert(from);
+        queue.push_back((from, vec![from]));
+
+        while let Some((current, path)) = queue.pop_front() {
+            if current == to {
+                return Some(path);
+            }
+
+            for successor in self.successors(current) {
+                if excluded_nodes.contains(&successor) {
+                    continue;
+                }
+                if excluded_edges.contains(&(current, successor)) {
+                    continue;
+                }
+                if !visited.contains(&successor) {
+                    visited.insert(successor);
+                    let mut new_path = path.clone();
+                    new_path.push(successor);
+                    queue.push_back((successor, new_path));
+                }
+            }
+        }
+
+        None
+    }
 }
 
 impl Default for Graph {
@@ -780,5 +912,103 @@ mod tests {
         assert!(removed_node.is_some());
         assert_eq!(graph.node_count(), 1);
         assert!(!graph.has_node(n1));
+    }
+
+    #[test]
+    fn test_k_shortest_paths_simple() {
+        let graph = Graph::new();
+
+        let n1 = graph.create_node("function", "main");
+        let n2 = graph.create_node("function", "foo");
+        let n3 = graph.create_node("function", "bar");
+        let n4 = graph.create_node("function", "baz");
+
+        let prov = Provenance::new("test", "1.0", "test");
+        graph.create_edge(n1, n2, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(n2, n4, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(n1, n3, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(n3, n4, Relation::Calls, Confidence::Must, prov);
+
+        let result = graph.find_k_shortest_paths(n1, n4, 10);
+        assert!(!result.unreachable);
+        assert_eq!(result.paths.len(), 2);
+
+        assert!(result.paths.iter().any(|p| *p == vec![n1, n2, n4]));
+        assert!(result.paths.iter().any(|p| *p == vec![n1, n3, n4]));
+    }
+
+    #[test]
+    fn test_k_shortest_paths_unreachable() {
+        let graph = Graph::new();
+
+        let n1 = graph.create_node("function", "main");
+        let n2 = graph.create_node("function", "foo");
+
+        let result = graph.find_k_shortest_paths(n1, n2, 10);
+        assert!(result.unreachable);
+        assert!(result.paths.is_empty());
+    }
+
+    #[test]
+    fn test_k_shortest_paths_single_path() {
+        let graph = Graph::new();
+
+        let n1 = graph.create_node("function", "a");
+        let n2 = graph.create_node("function", "b");
+        let n3 = graph.create_node("function", "c");
+
+        let prov = Provenance::new("test", "1.0", "test");
+        graph.create_edge(n1, n2, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(n2, n3, Relation::Calls, Confidence::Must, prov);
+
+        let result = graph.find_k_shortest_paths(n1, n3, 10);
+        assert!(!result.unreachable);
+        assert_eq!(result.paths.len(), 1);
+        assert_eq!(result.paths[0], vec![n1, n2, n3]);
+    }
+
+    #[test]
+    fn test_k_shortest_paths_multiple_routes() {
+        let graph = Graph::new();
+
+        let a = graph.create_node("function", "a");
+        let b = graph.create_node("function", "b");
+        let c = graph.create_node("function", "c");
+        let d = graph.create_node("function", "d");
+        let e = graph.create_node("function", "e");
+
+        let prov = Provenance::new("test", "1.0", "test");
+        graph.create_edge(a, b, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(b, e, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(a, c, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(c, d, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(d, e, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(a, e, Relation::Calls, Confidence::Must, prov);
+
+        let result = graph.find_k_shortest_paths(a, e, 10);
+        assert!(!result.unreachable);
+        assert_eq!(result.paths.len(), 3);
+
+        assert_eq!(result.paths[0].len(), 2);
+        assert!(result.paths[1].len() >= 3);
+        assert!(result.paths[2].len() >= 3);
+    }
+
+    #[test]
+    fn test_k_shortest_paths_path_names() {
+        let graph = Graph::new();
+
+        let n1 = graph.create_node("function", "main");
+        let n2 = graph.create_node("function", "helper");
+        let n3 = graph.create_node("function", "compute");
+
+        let prov = Provenance::new("test", "1.0", "test");
+        graph.create_edge(n1, n2, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(n2, n3, Relation::Calls, Confidence::Must, prov);
+
+        let result = graph.find_k_shortest_paths(n1, n3, 10);
+        let names = result.path_names(&graph);
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0], vec!["main".to_string(), "helper".to_string(), "compute".to_string()]);
     }
 }

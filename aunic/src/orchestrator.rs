@@ -5,7 +5,7 @@ use tokio::sync::{mpsc, oneshot, broadcast};
 
 use crate::worker_manager::WorkerManager;
 use crate::pb::OrchestrationMessage;
-use crate::graph::{Graph, NodeId, Edge, Relation, Confidence, Provenance, NodeType};
+use crate::graph::{Graph, NodeId, Edge, Relation, Confidence, Provenance, NodeType, KShortestPathsResult};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum TaskResult {
@@ -105,6 +105,7 @@ pub enum GraphQueryType {
     NodesByType { node_type: NodeType },
     NodeByName { name: String },
     EdgesByRelation { relation: String },
+    KShortestPaths { from_name: String, to_name: String, k: usize },
     Stats,
 }
 
@@ -113,6 +114,7 @@ pub enum GraphQueryResult {
     Nodes { nodes: Vec<crate::graph::Node> },
     Edges { edges: Vec<Edge> },
     NodeIds { ids: Vec<NodeId> },
+    KShortestPathsResult { result: KShortestPathsResult },
     Stats { node_count: usize, edge_count: usize },
     Empty,
 }
@@ -214,17 +216,27 @@ impl GlobalBlackboard {
         }
 
         for fedge in &fragment_edges {
-            let from_id = *self.node_name_to_id
-                .entry(fedge.from.clone())
-                .or_insert_with(|| {
-                    self.graph.create_node(NodeType::new("unknown"), fedge.from.clone())
-                });
+            let from_id = if self.node_name_to_id.contains_key(&fedge.from) {
+                *self.node_name_to_id.get(&fedge.from).unwrap()
+            } else if let Some(existing_id) = self.find_node_id_by_prefix(&format!("{}(", fedge.from)) {
+                self.node_name_to_id.insert(fedge.from.clone(), existing_id);
+                existing_id
+            } else {
+                let new_id = self.graph.create_node(NodeType::new("unknown"), fedge.from.clone());
+                self.node_name_to_id.insert(fedge.from.clone(), new_id);
+                new_id
+            };
 
-            let to_id = *self.node_name_to_id
-                .entry(fedge.to.clone())
-                .or_insert_with(|| {
-                    self.graph.create_node(NodeType::new("unknown"), fedge.to.clone())
-                });
+            let to_id = if self.node_name_to_id.contains_key(&fedge.to) {
+                *self.node_name_to_id.get(&fedge.to).unwrap()
+            } else if let Some(existing_id) = self.find_node_id_by_prefix(&format!("{}(", fedge.to)) {
+                self.node_name_to_id.insert(fedge.to.clone(), existing_id);
+                existing_id
+            } else {
+                let new_id = self.graph.create_node(NodeType::new("unknown"), fedge.to.clone());
+                self.node_name_to_id.insert(fedge.to.clone(), new_id);
+                new_id
+            };
 
             let relation = parse_relation(&fedge.relation);
             let confidence = parse_confidence(&fedge.confidence);
@@ -247,6 +259,31 @@ impl GlobalBlackboard {
 
     pub fn node_name_to_id(&self, name: &str) -> Option<NodeId> {
         self.node_name_to_id.get(name).map(|r| *r)
+    }
+
+    pub fn find_node_id_by_prefix(&self, prefix: &str) -> Option<NodeId> {
+        let mut best: Option<(NodeId, usize)> = None;
+        for entry in self.node_name_to_id.iter() {
+            if entry.key().starts_with(prefix) {
+                let paren_end = entry.key().find(')').map(|i| i + 1).unwrap_or(0);
+                let is_method_or_function = self.graph.get_node(*entry.value())
+                    .map(|n| n.node_type.as_str() == "method" || n.node_type.as_str() == "function")
+                    .unwrap_or(false);
+                let priority = if is_method_or_function && paren_end > 0 {
+                    2
+                } else if is_method_or_function {
+                    1
+                } else {
+                    0
+                };
+                match best {
+                    None => best = Some((*entry.value(), priority)),
+                    Some((_, bp)) if priority > bp => best = Some((*entry.value(), priority)),
+                    _ => {}
+                }
+            }
+        }
+        best.map(|(id, _)| id)
     }
 
     pub fn graph_stats(&self) -> (usize, usize) {
@@ -706,6 +743,24 @@ impl Orchestrator {
             GraphQueryType::EdgesByRelation { relation } => {
                 let rel = parse_relation(&relation);
                 GraphQueryResult::Edges { edges: graph.find_edges_by_relation(rel) }
+            }
+            GraphQueryType::KShortestPaths { from_name, to_name, k } => {
+                let from_id = self.blackboard.node_name_to_id(&from_name);
+                let to_id = self.blackboard.node_name_to_id(&to_name);
+                match (from_id, to_id) {
+                    (Some(fid), Some(tid)) => {
+                        let result = graph.find_k_shortest_paths(fid, tid, k);
+                        GraphQueryResult::KShortestPathsResult { result }
+                    }
+                    _ => {
+                        GraphQueryResult::KShortestPathsResult {
+                            result: KShortestPathsResult {
+                                paths: Vec::new(),
+                                unreachable: true,
+                            },
+                        }
+                    }
+                }
             }
             GraphQueryType::Stats => {
                 GraphQueryResult::Stats {

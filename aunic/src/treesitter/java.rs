@@ -2,6 +2,7 @@ use tree_sitter::{Parser, Node};
 use crate::graph::{Graph, NodeId, NodeType, Relation, Confidence, Provenance};
 use crate::location::{FileId, FilePosition, TextRange, TextPosition};
 use crate::analysis_task::{AnalysisTask, AnalysisResult, NodeIndex, DefaultNodeMatcher, NodeMatcher};
+use crate::orchestrator::{FragmentNode, FragmentEdge};
 use std::path::PathBuf;
 use std::collections::HashMap;
 
@@ -13,6 +14,7 @@ pub struct JavaMethodInfo {
     pub parameters: Vec<JavaParameterInfo>,
     pub modifiers: Vec<String>,
     pub location: FilePosition,
+    pub calls: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -130,6 +132,7 @@ impl JavaSourceAnalyzer {
         let mut return_type = String::new();
         let mut parameters = Vec::new();
         let mut modifiers = Vec::new();
+        let mut calls = Vec::new();
 
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
@@ -160,6 +163,9 @@ impl JavaSourceAnalyzer {
                 "formal_parameters" => {
                     parameters = self.extract_parameters(child, source_code);
                 }
+                "block" | "constructor_body" => {
+                    calls = Self::extract_method_calls(child, source_code);
+                }
                 _ => {}
             }
         }
@@ -185,6 +191,7 @@ impl JavaSourceAnalyzer {
             parameters,
             modifiers,
             location,
+            calls,
         })
     }
 
@@ -298,6 +305,124 @@ impl JavaSourceAnalyzer {
         }
 
         node_id
+    }
+
+    fn extract_method_calls(node: Node, source_code: &str) -> Vec<String> {
+        let mut calls = Vec::new();
+        Self::collect_method_invocations(node, source_code, &mut calls);
+        calls
+    }
+
+    fn collect_method_invocations(node: Node, source_code: &str, calls: &mut Vec<String>) {
+        if node.kind() == "method_invocation" {
+            let mut cursor = node.walk();
+            let children: Vec<Node> = node.children(&mut cursor).collect();
+            let mut found_method_name = false;
+            for child in children.iter().rev() {
+                if child.kind() == "identifier" {
+                    if let Ok(text) = child.utf8_text(source_code.as_bytes()) {
+                        calls.push(text.to_string());
+                        found_method_name = true;
+                    }
+                    break;
+                }
+            }
+            if !found_method_name {
+                for child in &children {
+                    if child.kind() == "field_access" {
+                        if let Ok(text) = child.utf8_text(source_code.as_bytes()) {
+                            let parts: Vec<&str> = text.rsplit('.').collect();
+                            if let Some(method_name) = parts.first() {
+                                calls.push(method_name.to_string());
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            Self::collect_method_invocations(child, source_code, calls);
+        }
+    }
+
+    pub fn parse_java_to_fragments(
+        &mut self,
+        source_code: &str,
+        trace_id: &str,
+    ) -> Result<(Vec<FragmentNode>, Vec<FragmentEdge>), String> {
+        let tree = self.parser
+            .parse(source_code, None)
+            .ok_or_else(|| "Failed to parse Java source code".to_string())?;
+
+        let root_node = tree.root_node();
+        let mut methods = Vec::new();
+        let file_id = FileId(0);
+        let graph = Graph::new();
+        self.extract_methods(root_node, source_code, file_id, &graph, &mut methods);
+
+        Ok(Self::methods_to_fragments(&methods, trace_id, "treesitter-java"))
+    }
+
+    fn methods_to_fragments(
+        methods: &[JavaMethodInfo],
+        trace_id: &str,
+        tool: &str,
+    ) -> (Vec<FragmentNode>, Vec<FragmentEdge>) {
+        let mut nodes = Vec::new();
+        let mut edges = Vec::new();
+
+        for method in methods {
+            let mut node_attrs = HashMap::new();
+            node_attrs.insert("tool".to_string(), tool.to_string());
+            node_attrs.insert("return_type".to_string(), method.return_type.clone());
+
+            nodes.push(FragmentNode {
+                id: method.signature.clone(),
+                node_type: "method".to_string(),
+                attributes: node_attrs,
+            });
+
+            for (idx, param) in method.parameters.iter().enumerate() {
+                let param_id = format!("{}#{}:{}", method.signature, idx, param.param_type);
+                let mut param_attrs = HashMap::new();
+                param_attrs.insert("tool".to_string(), tool.to_string());
+
+                nodes.push(FragmentNode {
+                    id: param_id.clone(),
+                    node_type: "parameter".to_string(),
+                    attributes: param_attrs,
+                });
+
+                let mut edge_attrs = HashMap::new();
+                edge_attrs.insert("tool".to_string(), tool.to_string());
+
+                edges.push(FragmentEdge {
+                    from: method.signature.clone(),
+                    to: param_id,
+                    relation: "parameter_to".to_string(),
+                    confidence: "accurate".to_string(),
+                    attributes: edge_attrs,
+                });
+            }
+
+            for called_name in &method.calls {
+                let mut call_attrs = HashMap::new();
+                call_attrs.insert("tool".to_string(), tool.to_string());
+
+                edges.push(FragmentEdge {
+                    from: method.signature.clone(),
+                    to: called_name.clone(),
+                    relation: "calls".to_string(),
+                    confidence: "may".to_string(),
+                    attributes: call_attrs,
+                });
+            }
+        }
+
+        (nodes, edges)
     }
 }
 
@@ -429,6 +554,28 @@ impl AnalysisTask for JavaSourceAnalysisTask {
                         param_node_id,
                         Relation::ParameterTo,
                         Confidence::Accurate,
+                        provenance.clone(),
+                    );
+                    edges_added += 1;
+                }
+
+                for called_name in &method.calls {
+                    let call_matcher = DefaultNodeMatcher {
+                        node_type: NodeType::new("method"),
+                    };
+
+                    let called_node_id = call_matcher.match_or_create(
+                        NodeType::new("method"),
+                        called_name.clone(),
+                        graph,
+                        node_index,
+                    );
+
+                    graph.create_edge(
+                        method_node_id,
+                        called_node_id,
+                        Relation::Calls,
+                        Confidence::May,
                         provenance.clone(),
                     );
                     edges_added += 1;

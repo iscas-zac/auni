@@ -13,6 +13,7 @@ pub struct CFunctionInfo {
     pub parameters: Vec<CParameterInfo>,
     pub is_static: bool,
     pub location: FilePosition,
+    pub calls: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -167,6 +168,19 @@ impl CppSourceAnalyzer {
                     attributes: edge_attrs,
                 });
             }
+
+            for called_name in &func.calls {
+                let mut call_attrs = HashMap::new();
+                call_attrs.insert("tool".to_string(), tool.to_string());
+
+                edges.push(FragmentEdge {
+                    from: func.signature.clone(),
+                    to: called_name.clone(),
+                    relation: "calls".to_string(),
+                    confidence: "may".to_string(),
+                    attributes: call_attrs,
+                });
+            }
         }
 
         (nodes, edges)
@@ -285,6 +299,7 @@ impl CppSourceAnalyzer {
         let mut name = String::new();
         let mut return_type = String::new();
         let mut parameters = Vec::new();
+        let mut calls = Vec::new();
 
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
@@ -303,6 +318,9 @@ impl CppSourceAnalyzer {
                     let info = self.extract_c_pointer_declarator(child, source_code);
                     name = info.0;
                     parameters = info.1;
+                }
+                "compound_statement" | "statement" => {
+                    calls = Self::extract_calls_from_node(child, source_code);
                 }
                 _ => {}
             }
@@ -335,7 +353,45 @@ impl CppSourceAnalyzer {
             parameters,
             is_static: false,
             location,
+            calls,
         })
+    }
+
+    fn extract_calls_from_node(node: Node, source_code: &str) -> Vec<String> {
+        let mut calls = Vec::new();
+        Self::collect_call_expressions(node, source_code, &mut calls);
+        calls
+    }
+
+    fn collect_call_expressions(node: Node, source_code: &str, calls: &mut Vec<String>) {
+        if node.kind() == "call_expression" {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                if child.kind() == "identifier" || child.kind() == "field_identifier" {
+                    if let Ok(text) = child.utf8_text(source_code.as_bytes()) {
+                        calls.push(text.to_string());
+                    }
+                } else if child.kind() == "qualified_identifier" {
+                    if let Ok(text) = child.utf8_text(source_code.as_bytes()) {
+                        calls.push(text.to_string());
+                    }
+                } else if child.kind() == "field_expression" {
+                    if let Ok(text) = child.utf8_text(source_code.as_bytes()) {
+                        calls.push(text.to_string());
+                    }
+                } else if child.kind() == "pointer_expression" {
+                    if let Ok(text) = child.utf8_text(source_code.as_bytes()) {
+                        let cleaned = text.trim_start_matches("(*").trim_end_matches(")");
+                        calls.push(cleaned.to_string());
+                    }
+                }
+            }
+        }
+
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            Self::collect_call_expressions(child, source_code, calls);
+        }
     }
 
     fn extract_c_declarator(
