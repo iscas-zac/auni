@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::executor::{
     Executor, ExecutorDescriptor, ExecutorState, ExecutorOutput,
     TaskContext, CheckResult, DataDescriptor, DataType,
+    build_provenance,
 };
 
 pub struct ExternalToolExecutor {
@@ -35,6 +36,8 @@ impl ExternalToolExecutor {
             outputs: vec![
                 DataDescriptor::new("fragments", DataType::Custom("graph_fragments".to_string())),
             ],
+            incremental: false,
+            spawn_thread: false,
         };
 
         Self {
@@ -113,13 +116,28 @@ impl Executor for ExternalToolExecutor {
             command.arg(format!("--{}={}", key, value));
         }
 
+        let command_str = format!("{} {}", self.executable, self.args.join(" "));
+
         match command.output() {
             Ok(output) => {
                 if output.status.success() {
-                    self.state = ExecutorState::Completed;
                     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
                     let mut artifacts = HashMap::new();
                     artifacts.insert("stdout".to_string(), stdout);
+
+                    let mut prov = build_provenance(
+                        &self.descriptor.name,
+                        &self.descriptor.version,
+                        &self.descriptor.executor_type,
+                        &command_str,
+                        None,
+                        &context.dependency_provenances,
+                    );
+                    if let Some(code) = output.status.code() {
+                        prov = prov.with_toolchain_version(&code.to_string());
+                    }
+
+                    self.state = ExecutorState::Completed;
                     Ok(ExecutorOutput {
                         task_name: context.task_config.name.clone(),
                         success: true,
@@ -127,6 +145,7 @@ impl Executor for ExternalToolExecutor {
                         edges_added: 0,
                         error: None,
                         artifacts,
+                        provenance: Some(prov),
                     })
                 } else {
                     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -146,5 +165,13 @@ impl Executor for ExternalToolExecutor {
 
     fn reset(&mut self) {
         self.state = ExecutorState::Ready;
+    }
+
+    fn set_incremental(&mut self, incremental: bool) {
+        self.descriptor.incremental = incremental;
+    }
+
+    fn set_spawn_thread(&mut self, spawn_thread: bool) {
+        self.descriptor.spawn_thread = spawn_thread;
     }
 }

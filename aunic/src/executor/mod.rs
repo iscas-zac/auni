@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::graph::Provenance;
 use crate::orchestrator::GlobalBlackboard;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -60,6 +61,10 @@ pub struct ExecutorDescriptor {
     pub inputs: Vec<DataDescriptor>,
     #[serde(default)]
     pub outputs: Vec<DataDescriptor>,
+    #[serde(default)]
+    pub incremental: bool,
+    #[serde(default)]
+    pub spawn_thread: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -88,6 +93,8 @@ pub struct TaskContext {
     pub task_id: String,
     pub blackboard: Arc<GlobalBlackboard>,
     pub task_config: ExecutorTaskConfig,
+    pub dependency_provenances: Vec<Provenance>,
+    pub incremental: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,6 +118,8 @@ pub struct ExecutorOutput {
     pub error: Option<String>,
     #[serde(default)]
     pub artifacts: HashMap<String, String>,
+    #[serde(default)]
+    pub provenance: Option<Provenance>,
 }
 
 impl ExecutorOutput {
@@ -122,6 +131,7 @@ impl ExecutorOutput {
             edges_added: edges,
             error: None,
             artifacts: HashMap::new(),
+            provenance: None,
         }
     }
 
@@ -133,7 +143,13 @@ impl ExecutorOutput {
             edges_added: 0,
             error: Some(error.to_string()),
             artifacts: HashMap::new(),
+            provenance: None,
         }
+    }
+
+    pub fn with_provenance(mut self, provenance: Provenance) -> Self {
+        self.provenance = Some(provenance);
+        self
     }
 }
 
@@ -149,6 +165,10 @@ pub trait Executor: Send + Sync {
     fn execute(&mut self, context: TaskContext) -> Result<ExecutorOutput, String>;
 
     fn reset(&mut self);
+
+    fn set_incremental(&mut self, incremental: bool);
+
+    fn set_spawn_thread(&mut self, spawn_thread: bool);
 }
 
 pub struct ExecutorRegistry {
@@ -181,6 +201,10 @@ impl ExecutorRegistry {
 
     pub fn names(&self) -> Vec<String> {
         self.executors.keys().cloned().collect()
+    }
+
+    pub fn remove(&mut self, name: &str) -> Option<Box<dyn Executor>> {
+        self.executors.remove(name)
     }
 }
 
@@ -301,11 +325,23 @@ pub fn run_dag(
     let dag = ExecutionDag::build(registry)?;
 
     let mut all_outputs = Vec::new();
+    let mut provenance_map: HashMap<String, Provenance> = HashMap::new();
 
     for level in dag.execution_order() {
+        let mut spawned: Vec<std::thread::JoinHandle<Result<(String, Box<dyn Executor>, ExecutorOutput), String>>> = Vec::new();
+
         for executor_name in level {
             let executor = registry.get_mut(executor_name)
                 .ok_or_else(|| format!("Executor '{}' not found in registry", executor_name))?;
+
+            let dep_names = dag.dependencies_of(executor_name);
+            let dependency_provenances: Vec<Provenance> = dep_names
+                .iter()
+                .filter_map(|n| provenance_map.get(n).cloned())
+                .collect();
+
+            let incremental = executor.descriptor().incremental;
+            let spawn_thread = executor.descriptor().spawn_thread;
 
             let tasks = task_configs.get(executor_name)
                 .cloned()
@@ -321,42 +357,148 @@ pub fn run_dag(
                         language: String::new(),
                         params: HashMap::new(),
                     },
+                    dependency_provenances: dependency_provenances.clone(),
+                    incremental,
                 };
 
-                match executor.check(&context) {
-                    CheckResult::CacheHit => {
-                        log::info!(target: "aunic::executor", "[{}] Cache hit, skipping", executor_name);
-                        continue;
+                if incremental {
+                    match executor.check(&context) {
+                        CheckResult::CacheHit => {
+                            log::info!(target: "aunic::executor", "[{}] Cache hit, skipping", executor_name);
+                            continue;
+                        }
+                        CheckResult::CacheMiss => {}
                     }
-                    CheckResult::CacheMiss => {}
                 }
 
-                let output = executor.execute(context)?;
-                all_outputs.push(output);
+                if spawn_thread {
+                    let name = executor_name.clone();
+                    let boxed = registry.remove(&name)
+                        .ok_or_else(|| format!("Failed to remove executor '{}' for spawning", name))?;
+                    spawned.push(std::thread::spawn(move || {
+                        let mut exec = boxed;
+                        let output = exec.execute(context)?;
+                        Ok((name, exec, output))
+                    }));
+                } else {
+                    let output = executor.execute(context)?;
+                    if let Some(ref prov) = output.provenance {
+                        provenance_map.insert(executor_name.clone(), prov.clone());
+                    }
+                    all_outputs.push(output);
+                }
             } else {
                 for task_config in tasks {
                     let context = TaskContext {
                         task_id: format!("{}-{}", executor_name, task_config.name),
                         blackboard: blackboard.clone(),
                         task_config,
+                        dependency_provenances: dependency_provenances.clone(),
+                        incremental,
                     };
 
-                    match executor.check(&context) {
-                        CheckResult::CacheHit => {
-                            log::info!(target: "aunic::executor", "[{}] Cache hit for task '{}', skipping", executor_name, context.task_id);
-                            continue;
+                    if incremental {
+                        let executor = registry.get_mut(executor_name).unwrap();
+                        match executor.check(&context) {
+                            CheckResult::CacheHit => {
+                                log::info!(target: "aunic::executor", "[{}] Cache hit for task '{}', skipping", executor_name, context.task_id);
+                                continue;
+                            }
+                            CheckResult::CacheMiss => {}
                         }
-                        CheckResult::CacheMiss => {}
                     }
 
-                    let output = executor.execute(context)?;
-                    all_outputs.push(output);
+                    if spawn_thread {
+                        let name = executor_name.clone();
+                        let boxed = registry.remove(&name)
+                            .ok_or_else(|| format!("Failed to remove executor '{}' for spawning", name))?;
+                        spawned.push(std::thread::spawn(move || {
+                            let mut exec = boxed;
+                            let output = exec.execute(context)?;
+                            Ok((name, exec, output))
+                        }));
+                    } else {
+                        let executor = registry.get_mut(executor_name).unwrap();
+                        let output = executor.execute(context)?;
+                        if let Some(ref prov) = output.provenance {
+                            provenance_map.insert(executor_name.clone(), prov.clone());
+                        }
+                        all_outputs.push(output);
+                    }
                 }
+            }
+        }
+
+        for handle in spawned {
+            match handle.join() {
+                Ok(Ok((name, exec, output))) => {
+                    if let Some(ref prov) = output.provenance {
+                        provenance_map.insert(name.clone(), prov.clone());
+                    }
+                    all_outputs.push(output);
+                    registry.register(exec);
+                }
+                Ok(Err(e)) => return Err(e),
+                Err(_) => return Err("Executor thread panicked".to_string()),
             }
         }
     }
 
     Ok(all_outputs)
+}
+
+pub fn file_hash(path: &std::path::Path) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let content = std::fs::read(path).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    content.hash(&mut hasher);
+    let hash = hasher.finish();
+    Some(format!("{:016x}", hash))
+}
+
+pub fn git_commit(dir: &std::path::Path) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(dir)
+        .output()
+        .ok()?;
+    if output.status.success() {
+        let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if commit.len() >= 8 {
+            Some(commit)
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+pub fn build_provenance(
+    executor_name: &str,
+    executor_version: &str,
+    executor_type: &str,
+    command: &str,
+    source_path: Option<&std::path::Path>,
+    dependency_provenances: &[Provenance],
+) -> Provenance {
+    let mut prov = Provenance::new(executor_name, executor_version, executor_type)
+        .with_command(command);
+
+    if let Some(path) = source_path {
+        if let Some(hash) = file_hash(path) {
+            prov = prov.with_source_hash(&path.display().to_string(), &hash);
+        }
+        if let Some(commit) = git_commit(path.parent().unwrap_or(std::path::Path::new("."))) {
+            prov = prov.with_git_commit(&commit);
+        }
+    }
+
+    for dep_prov in dependency_provenances {
+        prov = prov.with_dependency_id(&dep_prov.id);
+    }
+
+    prov
 }
 
 #[derive(Debug, Deserialize)]
@@ -373,6 +515,10 @@ pub struct ExecutorConfig {
     pub tasks: Vec<ExecutorTaskConfig>,
     #[serde(default)]
     pub working_directory: String,
+    #[serde(default)]
+    pub incremental: bool,
+    #[serde(default)]
+    pub spawn_thread: bool,
     #[serde(flatten)]
     pub other: HashMap<String, toml::Value>,
 }
@@ -393,7 +539,7 @@ pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegis
     let mut task_configs: HashMap<String, Vec<ExecutorTaskConfig>> = HashMap::new();
 
     for (_, exec_config) in config.executors {
-        let executor: Box<dyn Executor> = match exec_config.executor_type.as_str() {
+        let mut executor: Box<dyn Executor> = match exec_config.executor_type.as_str() {
             "java" => Box::new(JavaExecutor::new(&exec_config.name, &exec_config.version)),
             "cpp" | "c_cpp" => Box::new(CppExecutor::new(&exec_config.name, &exec_config.version)),
             "jni_linker" => {
@@ -428,6 +574,9 @@ pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegis
             }
             _ => return Err(format!("Unknown executor type: '{}'", exec_config.executor_type)),
         };
+
+        executor.set_incremental(exec_config.incremental);
+        executor.set_spawn_thread(exec_config.spawn_thread);
 
         if !exec_config.tasks.is_empty() {
             task_configs.insert(exec_config.name.clone(), exec_config.tasks.clone());

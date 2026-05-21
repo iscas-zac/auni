@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::executor::{
     Executor, ExecutorDescriptor, ExecutorState, ExecutorOutput,
     TaskContext, CheckResult, DataDescriptor, DataType,
+    build_provenance,
 };
 use crate::graph::{NodeType, Provenance, Relation, Confidence};
 
@@ -31,6 +32,8 @@ impl JniLinkerExecutor {
                     relations: vec!["calls".to_string()],
                 }),
             ],
+            incremental: false,
+            spawn_thread: false,
         };
 
         Self {
@@ -77,6 +80,19 @@ impl Executor for JniLinkerExecutor {
 
     fn execute(&mut self, context: TaskContext) -> Result<ExecutorOutput, String> {
         self.state = ExecutorState::Running;
+
+        let command = format!("link jni: methods={} functions={}",
+            context.dependency_provenances.iter()
+                .filter(|p| p.compilation_phase == "java")
+                .map(|p| p.id.clone())
+                .collect::<Vec<_>>()
+                .join(","),
+            context.dependency_provenances.iter()
+                .filter(|p| p.compilation_phase == "cpp")
+                .map(|p| p.id.clone())
+                .collect::<Vec<_>>()
+                .join(","),
+        );
 
         let graph = context.blackboard.graph();
 
@@ -126,11 +142,30 @@ impl Executor for JniLinkerExecutor {
 
         self.cache_valid = true;
         self.state = ExecutorState::Completed;
-        Ok(ExecutorOutput::success(&context.task_config.name, 0, jni_edges_added))
+
+        let prov = build_provenance(
+            &self.descriptor.name,
+            &self.descriptor.version,
+            &self.descriptor.executor_type,
+            &command,
+            None,
+            &context.dependency_provenances,
+        );
+
+        Ok(ExecutorOutput::success(&context.task_config.name, 0, jni_edges_added)
+            .with_provenance(prov))
     }
 
     fn reset(&mut self) {
         self.state = ExecutorState::Ready;
         self.cache_valid = false;
+    }
+
+    fn set_incremental(&mut self, incremental: bool) {
+        self.descriptor.incremental = incremental;
+    }
+
+    fn set_spawn_thread(&mut self, spawn_thread: bool) {
+        self.descriptor.spawn_thread = spawn_thread;
     }
 }

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::executor::{
     Executor, ExecutorDescriptor, ExecutorState, ExecutorOutput,
     TaskContext, CheckResult, DataDescriptor, DataType,
+    build_provenance,
 };
 use crate::graph::{KShortestPathsResult, NodeId};
 
@@ -28,6 +29,8 @@ impl GraphSearchExecutor {
             outputs: vec![
                 DataDescriptor::new("results", DataType::QueryResult),
             ],
+            incremental: false,
+            spawn_thread: false,
         };
 
         Self {
@@ -156,6 +159,8 @@ impl Executor for GraphSearchExecutor {
             ));
         }
 
+        let command = format!("k-shortest-paths: {} -> {} (k={})", from, to, k);
+
         match self.find_k_shortest_paths_by_name(&context.blackboard, &from, &to, k) {
             Some(result) => {
                 let mut artifacts = HashMap::new();
@@ -169,6 +174,15 @@ impl Executor for GraphSearchExecutor {
                     );
                 }
 
+                let prov = build_provenance(
+                    &self.descriptor.name,
+                    &self.descriptor.version,
+                    &self.descriptor.executor_type,
+                    &command,
+                    None,
+                    &context.dependency_provenances,
+                );
+
                 self.state = ExecutorState::Completed;
                 Ok(ExecutorOutput {
                     task_name: context.task_config.name.clone(),
@@ -177,9 +191,19 @@ impl Executor for GraphSearchExecutor {
                     edges_added: 0,
                     error: None,
                     artifacts,
+                    provenance: Some(prov),
                 })
             }
             None => {
+                let prov = build_provenance(
+                    &self.descriptor.name,
+                    &self.descriptor.version,
+                    &self.descriptor.executor_type,
+                    &command,
+                    None,
+                    &context.dependency_provenances,
+                );
+
                 self.state = ExecutorState::Completed;
                 Ok(ExecutorOutput {
                     task_name: context.task_config.name.clone(),
@@ -192,6 +216,7 @@ impl Executor for GraphSearchExecutor {
                         a.insert("unreachable".to_string(), "true".to_string());
                         a
                     },
+                    provenance: Some(prov),
                 })
             }
         }
@@ -199,5 +224,13 @@ impl Executor for GraphSearchExecutor {
 
     fn reset(&mut self) {
         self.state = ExecutorState::Ready;
+    }
+
+    fn set_incremental(&mut self, incremental: bool) {
+        self.descriptor.incremental = incremental;
+    }
+
+    fn set_spawn_thread(&mut self, spawn_thread: bool) {
+        self.descriptor.spawn_thread = spawn_thread;
     }
 }

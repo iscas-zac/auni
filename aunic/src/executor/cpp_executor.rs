@@ -4,6 +4,7 @@ use std::path::Path;
 use crate::executor::{
     Executor, ExecutorDescriptor, ExecutorState, ExecutorOutput,
     TaskContext, CheckResult, DataDescriptor, DataType,
+    build_provenance,
 };
 use crate::treesitter::CppSourceAnalyzer;
 
@@ -33,6 +34,8 @@ impl CppExecutor {
                     relations: vec!["calls".to_string(), "contains".to_string()],
                 }),
             ],
+            incremental: false,
+            spawn_thread: false,
         };
 
         Self {
@@ -126,6 +129,7 @@ impl Executor for CppExecutor {
         };
 
         let trace_id = &context.task_id;
+        let command = format!("parse {}: {}", language, source_path.display());
 
         let parse_result = match language.as_str() {
             "c" => self.analyzer.parse_c_to_fragments(&source_content, trace_id),
@@ -153,8 +157,18 @@ impl Executor for CppExecutor {
                     }
                 }
 
+                let prov = build_provenance(
+                    &self.descriptor.name,
+                    &self.descriptor.version,
+                    &self.descriptor.executor_type,
+                    &command,
+                    Some(&source_path),
+                    &context.dependency_provenances,
+                );
+
                 self.state = ExecutorState::Completed;
-                Ok(ExecutorOutput::success(&context.task_config.name, nodes_added, edges_added))
+                Ok(ExecutorOutput::success(&context.task_config.name, nodes_added, edges_added)
+                    .with_provenance(prov))
             }
             Err(e) => {
                 self.state = ExecutorState::Failed(e.clone());
@@ -166,5 +180,13 @@ impl Executor for CppExecutor {
     fn reset(&mut self) {
         self.state = ExecutorState::Ready;
         self.cache.clear();
+    }
+
+    fn set_incremental(&mut self, incremental: bool) {
+        self.descriptor.incremental = incremental;
+    }
+
+    fn set_spawn_thread(&mut self, spawn_thread: bool) {
+        self.descriptor.spawn_thread = spawn_thread;
     }
 }

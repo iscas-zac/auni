@@ -2,6 +2,7 @@
 name = "c_cpp_analyzer"
 version = "0.1.0"
 type = "cpp"
+incremental = true
 
 [executors.c_cpp_analyzer.inputs]
 source = { name = "source", type = { SourceCode = { languages = ["c", "cpp"] } } }
@@ -24,6 +25,7 @@ language = "cpp"
 name = "java_analyzer"
 version = "0.1.0"
 type = "java"
+incremental = true
 
 [executors.java_analyzer.inputs]
 source = { name = "source", type = { SourceCode = { languages = ["java"] } } }
@@ -46,6 +48,7 @@ language = "java"
 name = "jni_linker"
 version = "0.1.0"
 type = "jni_linker"
+incremental = true
 
 [executors.jni_linker.inputs]
 methods = { name = "methods", type = { GraphNodes = { node_types = ["method"] } }, from = "java_analyzer" }

@@ -32,11 +32,57 @@ fn main() {
     for name in registry.names() {
         let executor = registry.get(&name).unwrap();
         let desc = executor.descriptor();
-        println!("  [{}] type={}, inputs={:?}, outputs={:?}",
-            desc.name, desc.executor_type,
-            desc.inputs.iter().map(|d| format!("{}:{:?}", d.name, d.from)).collect::<Vec<_>>(),
-            desc.outputs.iter().map(|d| d.name.clone()).collect::<Vec<_>>(),
-        );
+        println!("  [{}] type={} version={} incremental={} spawn_thread={}",
+            desc.name, desc.executor_type, desc.version, desc.incremental, desc.spawn_thread);
+        if desc.inputs.is_empty() {
+            println!("    inputs: (none)");
+        } else {
+            println!("    inputs:");
+            for input in &desc.inputs {
+                let from_str = input.from.as_ref().map(|f| format!(" (from: {})", f)).unwrap_or_default();
+                match &input.data_type {
+                    aunic::DataType::SourceCode { languages } => {
+                        println!("      - {}{}: SourceCode {{ languages: [{}] }}", input.name, from_str, languages.join(", "));
+                    }
+                    aunic::DataType::GraphNodes { node_types } => {
+                        println!("      - {}{}: GraphNodes {{ node_types: [{}] }}", input.name, from_str, node_types.join(", "));
+                    }
+                    aunic::DataType::GraphEdges { relations } => {
+                        println!("      - {}{}: GraphEdges {{ relations: [{}] }}", input.name, from_str, relations.join(", "));
+                    }
+                    aunic::DataType::QueryResult => {
+                        println!("      - {}{}: QueryResult", input.name, from_str);
+                    }
+                    aunic::DataType::Custom(s) => {
+                        println!("      - {}{}: Custom({})", input.name, from_str, s);
+                    }
+                }
+            }
+        }
+        if desc.outputs.is_empty() {
+            println!("    outputs: (none)");
+        } else {
+            println!("    outputs:");
+            for output in &desc.outputs {
+                match &output.data_type {
+                    aunic::DataType::SourceCode { languages } => {
+                        println!("      - {}: SourceCode {{ languages: [{}] }}", output.name, languages.join(", "));
+                    }
+                    aunic::DataType::GraphNodes { node_types } => {
+                        println!("      - {}: GraphNodes {{ node_types: [{}] }}", output.name, node_types.join(", "));
+                    }
+                    aunic::DataType::GraphEdges { relations } => {
+                        println!("      - {}: GraphEdges {{ relations: [{}] }}", output.name, relations.join(", "));
+                    }
+                    aunic::DataType::QueryResult => {
+                        println!("      - {}: QueryResult", output.name);
+                    }
+                    aunic::DataType::Custom(s) => {
+                        println!("      - {}: Custom({})", output.name, s);
+                    }
+                }
+            }
+        }
     }
 
     println!("\n=== Step 2: Build DAG from data dependencies ===");
@@ -68,6 +114,33 @@ fn main() {
             status, output.task_name, output.nodes_added, output.edges_added);
         if let Some(err) = &output.error {
             println!("    Error: {}", err);
+        }
+        match &output.provenance {
+            Some(prov) => {
+                println!("    Provenance:");
+                println!("      id: {}", prov.id);
+                println!("      timestamp: {}", prov.timestamp);
+                println!("      executor: {} v{} ({})", prov.tool_name, prov.tool_version, prov.compilation_phase);
+                println!("      command: {}", prov.command);
+                if !prov.source_hashes.is_empty() {
+                    println!("      source_hashes:");
+                    for (path, hash) in &prov.source_hashes {
+                        println!("        {} -> {}", path, hash);
+                    }
+                }
+                if let Some(commit) = &prov.git_commit {
+                    println!("      git_commit: {}", &commit[..8.min(commit.len())]);
+                }
+                if !prov.dependency_ids.is_empty() {
+                    println!("      dependency_ids: [{}]", prov.dependency_ids.join(", "));
+                }
+                if !prov.toolchain_version.is_empty() {
+                    println!("      toolchain_version: {}", prov.toolchain_version);
+                }
+            }
+            None => {
+                println!("    Provenance: (none)");
+            }
         }
     }
 

@@ -140,12 +140,20 @@ impl Confidence {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Provenance {
+    pub id: String,
     pub tool_name: String,
     pub tool_version: String,
     pub compilation_phase: String,
+    pub command: String,
     pub environment: String,
     pub toolchain_version: String,
     pub timestamp: u64,
+    #[serde(default)]
+    pub source_hashes: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub git_commit: Option<String>,
+    #[serde(default)]
+    pub dependency_ids: Vec<String>,
 }
 
 impl Provenance {
@@ -159,14 +167,46 @@ impl Provenance {
             .unwrap_or_default()
             .as_secs();
 
+        let tool_name = tool_name.into();
+        let id = Self::generate_id(&tool_name, timestamp);
+
         Self {
-            tool_name: tool_name.into(),
+            id,
+            tool_name,
             tool_version: tool_version.into(),
             compilation_phase: compilation_phase.into(),
+            command: String::new(),
             environment: String::new(),
             toolchain_version: String::new(),
             timestamp,
+            source_hashes: std::collections::HashMap::new(),
+            git_commit: None,
+            dependency_ids: Vec::new(),
         }
+    }
+
+    fn generate_id(name: &str, timestamp: u64) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        name.hash(&mut hasher);
+        timestamp.hash(&mut hasher);
+        std::process::id().hash(&mut hasher);
+        let hash = hasher.finish();
+        format!("{:08x}-{:04x}", hash >> 32, hash & 0xFFFF)
+    }
+
+    pub fn with_unique_id(mut self, unique_key: &str) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        unique_key.hash(&mut hasher);
+        let hash = hasher.finish();
+        self.id = format!("{:08x}-{:04x}", hash >> 32, hash & 0xFFFF);
+        self
+    }
+
+    pub fn with_command(mut self, cmd: impl Into<String>) -> Self {
+        self.command = cmd.into();
+        self
     }
 
     pub fn with_environment(mut self, env: impl Into<String>) -> Self {
@@ -176,6 +216,21 @@ impl Provenance {
 
     pub fn with_toolchain_version(mut self, version: impl Into<String>) -> Self {
         self.toolchain_version = version.into();
+        self
+    }
+
+    pub fn with_source_hash(mut self, path: &str, hash: &str) -> Self {
+        self.source_hashes.insert(path.to_string(), hash.to_string());
+        self
+    }
+
+    pub fn with_git_commit(mut self, commit: &str) -> Self {
+        self.git_commit = Some(commit.to_string());
+        self
+    }
+
+    pub fn with_dependency_id(mut self, id: &str) -> Self {
+        self.dependency_ids.push(id.to_string());
         self
     }
 }
