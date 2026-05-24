@@ -209,7 +209,15 @@ impl GlobalBlackboard {
         let mut edges_added = 0usize;
 
         for fnode in &fragment_nodes {
-            if !self.node_name_to_id.contains_key(&fnode.id) {
+            if let Some(existing_id) = self.node_name_to_id.get(&fnode.id).map(|r| *r) {
+                let new_type = NodeType::new(&fnode.node_type);
+                if let Some(mut node) = self.graph.get_node(existing_id) {
+                    if node.node_type.as_str() == "unknown" && fnode.node_type != "unknown" {
+                        node.node_type = new_type;
+                        self.graph.update_node(node);
+                    }
+                }
+            } else {
                 let node_id = self.graph.create_node(
                     NodeType::new(&fnode.node_type),
                     fnode.id.clone(),
@@ -308,6 +316,9 @@ fn parse_relation(s: &str) -> Relation {
         "alias" => Relation::Alias,
         "contains" => Relation::Contains,
         "references" => Relation::References,
+        "command_call" => Relation::CommandCall,
+        "port_bind" => Relation::PortBind,
+        "port_connect" => Relation::PortConnect,
         _ => Relation::Custom(0),
     }
 }

@@ -87,6 +87,9 @@ pub enum Relation {
     Alias,
     Contains,
     References,
+    CommandCall,
+    PortBind,
+    PortConnect,
     Custom(u32),
 }
 
@@ -104,6 +107,9 @@ impl Relation {
             Relation::Alias => "alias",
             Relation::Contains => "contains",
             Relation::References => "references",
+            Relation::CommandCall => "command_call",
+            Relation::PortBind => "port_bind",
+            Relation::PortConnect => "port_connect",
             Relation::Custom(_id) => "custom",
         }
     }

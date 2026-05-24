@@ -18,6 +18,179 @@ use serde::{Deserialize, Serialize};
 use crate::graph::Provenance;
 use crate::orchestrator::GlobalBlackboard;
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EnvironmentConfig {
+    #[serde(default)]
+    pub working_directory: String,
+    #[serde(default)]
+    pub env_vars: HashMap<String, String>,
+    #[serde(default)]
+    pub env_inherit: Vec<String>,
+}
+
+impl EnvironmentConfig {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_working_directory(mut self, wd: impl Into<String>) -> Self {
+        self.working_directory = wd.into();
+        self
+    }
+
+    pub fn with_env_var(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env_vars.insert(key.into(), value.into());
+        self
+    }
+
+    pub fn with_env_inherit(mut self, var: impl Into<String>) -> Self {
+        self.env_inherit.push(var.into());
+        self
+    }
+
+    pub fn resolve(&self) -> ResolvedEnvironment {
+        let mut env: HashMap<String, String> = HashMap::new();
+
+        for var_name in &self.env_inherit {
+            if let Ok(val) = std::env::var(var_name) {
+                env.insert(var_name.clone(), val);
+            }
+        }
+
+        for (key, value) in &self.env_vars {
+            let expanded_value = Self::expand_string(value, &env);
+            env.insert(key.clone(), expanded_value);
+        }
+
+        let wd = if self.working_directory.is_empty() {
+            std::env::current_dir().unwrap_or_default().to_string_lossy().to_string()
+        } else {
+            Self::expand_string(&self.working_directory, &env)
+        };
+
+        ResolvedEnvironment {
+            working_directory: wd,
+            env,
+        }
+    }
+
+    pub fn overlay(&self, task_env: &EnvironmentConfig) -> EnvironmentConfig {
+        let mut merged = self.clone();
+
+        if !task_env.working_directory.is_empty() {
+            merged.working_directory = task_env.working_directory.clone();
+        }
+
+        for (key, value) in &task_env.env_vars {
+            merged.env_vars.insert(key.clone(), value.clone());
+        }
+
+        for var in &task_env.env_inherit {
+            if !merged.env_inherit.contains(var) {
+                merged.env_inherit.push(var.clone());
+            }
+        }
+
+        merged
+    }
+
+    fn expand_string(s: &str, env: &HashMap<String, String>) -> String {
+        let mut result = s.to_string();
+        for (key, value) in env {
+            result = result.replace(&format!("${}", key), value);
+            result = result.replace(&format!("${{{}}}", key), value);
+        }
+        let mut start = 0;
+        while let Some(dollar_pos) = result[start..].find('$') {
+            let abs_pos = start + dollar_pos;
+            if abs_pos + 1 >= result.len() {
+                break;
+            }
+            let rest = &result[abs_pos + 1..];
+            let (var_name, end_offset, brace) = if rest.starts_with('{') {
+                if let Some(close) = rest.find('}') {
+                    (&rest[1..close], close + 1, true)
+                } else {
+                    break;
+                }
+            } else {
+                let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len());
+                if end == 0 {
+                    start = abs_pos + 1;
+                    continue;
+                }
+                (&rest[..end], end, false)
+            };
+            if !env.contains_key(var_name) {
+                if let Ok(val) = std::env::var(var_name) {
+                    let pattern = if brace {
+                        format!("${{{}}}", var_name)
+                    } else {
+                        format!("${}", var_name)
+                    };
+                    result = result.replace(&pattern, &val);
+                    start = 0;
+                    continue;
+                }
+            }
+            start = abs_pos + 1;
+        }
+        result
+    }
+
+    pub fn fingerprint(&self) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.working_directory.hash(&mut hasher);
+        let mut env_sorted: Vec<_> = self.env_vars.iter().collect();
+        env_sorted.sort_by_key(|(k, _)| *k);
+        for (k, v) in env_sorted {
+            k.hash(&mut hasher);
+            v.hash(&mut hasher);
+        }
+        let mut inherit_sorted = self.env_inherit.clone();
+        inherit_sorted.sort();
+        for v in &inherit_sorted {
+            v.hash(&mut hasher);
+        }
+        format!("{:016x}", hasher.finish())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedEnvironment {
+    pub working_directory: String,
+    pub env: HashMap<String, String>,
+}
+
+impl ResolvedEnvironment {
+    pub fn expand(&self, s: &str) -> String {
+        EnvironmentConfig::expand_string(s, &self.env)
+    }
+
+    pub fn resolve_source_path(&self, source: &str) -> String {
+        if source.is_empty() {
+            return source.to_string();
+        }
+        let expanded = self.expand(source);
+        if std::path::Path::new(&expanded).is_absolute() {
+            return expanded;
+        }
+        let full = std::path::Path::new(&self.working_directory).join(&expanded);
+        if full.exists() {
+            return full.to_string_lossy().to_string();
+        }
+        expanded
+    }
+
+    pub fn apply_to_command(&self, command: &mut std::process::Command) {
+        command.current_dir(&self.working_directory);
+        for (key, value) in &self.env {
+            command.env(key, value);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum DataType {
     SourceCode { languages: Vec<String> },
@@ -62,6 +235,8 @@ pub struct ExecutorDescriptor {
     #[serde(default)]
     pub outputs: Vec<DataDescriptor>,
     #[serde(default)]
+    pub environment: EnvironmentConfig,
+    #[serde(default)]
     pub incremental: bool,
     #[serde(default)]
     pub spawn_thread: bool,
@@ -95,6 +270,7 @@ pub struct TaskContext {
     pub task_config: ExecutorTaskConfig,
     pub dependency_provenances: Vec<Provenance>,
     pub incremental: bool,
+    pub resolved_environment: ResolvedEnvironment,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,6 +282,8 @@ pub struct ExecutorTaskConfig {
     pub language: String,
     #[serde(default)]
     pub params: HashMap<String, String>,
+    #[serde(default)]
+    pub environment: EnvironmentConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,6 +347,12 @@ pub trait Executor: Send + Sync {
     fn set_incremental(&mut self, incremental: bool);
 
     fn set_spawn_thread(&mut self, spawn_thread: bool);
+
+    fn set_environment(&mut self, env: EnvironmentConfig);
+
+    fn set_inputs(&mut self, inputs: Vec<DataDescriptor>);
+
+    fn set_outputs(&mut self, outputs: Vec<DataDescriptor>);
 }
 
 pub struct ExecutorRegistry {
@@ -343,12 +527,14 @@ pub fn run_dag(
 
             let incremental = executor.descriptor().incremental;
             let spawn_thread = executor.descriptor().spawn_thread;
+            let executor_env = executor.descriptor().environment.clone();
 
             let tasks = task_configs.get(executor_name)
                 .cloned()
                 .unwrap_or_default();
 
             if tasks.is_empty() {
+                let resolved = executor_env.overlay(&EnvironmentConfig::default()).resolve();
                 let context = TaskContext {
                     task_id: format!("{}-default", executor_name),
                     blackboard: blackboard.clone(),
@@ -357,9 +543,11 @@ pub fn run_dag(
                         source: String::new(),
                         language: String::new(),
                         params: HashMap::new(),
+                        environment: EnvironmentConfig::default(),
                     },
                     dependency_provenances: dependency_provenances.clone(),
                     incremental,
+                    resolved_environment: resolved,
                 };
 
                 if incremental {
@@ -390,12 +578,14 @@ pub fn run_dag(
                 }
             } else {
                 for task_config in tasks {
+                    let resolved = executor_env.overlay(&task_config.environment).resolve();
                     let context = TaskContext {
                         task_id: format!("{}-{}", executor_name, task_config.name),
                         blackboard: blackboard.clone(),
                         task_config,
                         dependency_provenances: dependency_provenances.clone(),
                         incremental,
+                        resolved_environment: resolved,
                     };
 
                     if incremental {
@@ -517,7 +707,7 @@ pub struct ExecutorConfig {
     #[serde(default)]
     pub tasks: Vec<ExecutorTaskConfig>,
     #[serde(default)]
-    pub working_directory: String,
+    pub environment: EnvironmentConfig,
     #[serde(default)]
     pub incremental: bool,
     #[serde(default)]
@@ -542,6 +732,7 @@ pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegis
     let mut task_configs: HashMap<String, Vec<ExecutorTaskConfig>> = HashMap::new();
 
     for (_, exec_config) in config.executors {
+        let env_config = exec_config.environment.clone();
         let mut executor: Box<dyn Executor> = match exec_config.executor_type.as_str() {
             "java" => Box::new(JavaExecutor::new(&exec_config.name, &exec_config.version)),
             "cpp" | "c_cpp" => Box::new(CppExecutor::new(&exec_config.name, &exec_config.version)),
@@ -579,15 +770,18 @@ pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegis
                     ExternalToolExecutor::new(&exec_config.name, &exec_config.version)
                         .with_executable(&executable)
                         .with_args(args)
-                        .with_working_directory(&exec_config.working_directory)
+                        .with_environment(env_config.clone())
                         .with_output_format(output_format),
                 )
             }
             _ => return Err(format!("Unknown executor type: '{}'", exec_config.executor_type)),
         };
 
+        executor.set_environment(env_config);
         executor.set_incremental(exec_config.incremental);
         executor.set_spawn_thread(exec_config.spawn_thread);
+        executor.set_inputs(exec_config.inputs.into_values().collect());
+        executor.set_outputs(exec_config.outputs.into_values().collect());
 
         if !exec_config.tasks.is_empty() {
             task_configs.insert(exec_config.name.clone(), exec_config.tasks.clone());

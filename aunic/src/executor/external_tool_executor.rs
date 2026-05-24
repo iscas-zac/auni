@@ -3,20 +3,9 @@ use std::collections::HashMap;
 use crate::executor::{
     Executor, ExecutorDescriptor, ExecutorState, ExecutorOutput,
     TaskContext, CheckResult, DataDescriptor, DataType,
-    build_provenance,
+    build_provenance, EnvironmentConfig,
 };
 use crate::orchestrator::{FragmentNode, FragmentEdge};
-
-fn expand_env_vars(s: &str) -> String {
-    let mut result = s.to_string();
-    if let Ok(prefix) = std::env::var("CONDA_PREFIX") {
-        result = result.replace("$CONDA_PREFIX", &prefix);
-    }
-    if let Ok(root) = std::env::var("AUNI_PROJECT_ROOT") {
-        result = result.replace("$AUNI_PROJECT_ROOT", &root);
-    }
-    result
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum OutputFormat {
@@ -84,6 +73,7 @@ struct CacheFingerprint {
     source_hash: String,
     tool_version_fingerprint: String,
     args_hash: String,
+    env_hash: String,
 }
 
 impl CacheFingerprint {
@@ -91,6 +81,7 @@ impl CacheFingerprint {
         source_path: &str,
         tool_version: &Option<ToolVersionInfo>,
         args: &[String],
+        env_fingerprint: &str,
     ) -> Self {
         use std::hash::{Hash, Hasher};
         let source_hash = file_content_hash(source_path)
@@ -111,6 +102,7 @@ impl CacheFingerprint {
             source_hash,
             tool_version_fingerprint,
             args_hash,
+            env_hash: env_fingerprint.to_string(),
         }
     }
 
@@ -120,6 +112,7 @@ impl CacheFingerprint {
         self.source_hash.hash(&mut hasher);
         self.tool_version_fingerprint.hash(&mut hasher);
         self.args_hash.hash(&mut hasher);
+        self.env_hash.hash(&mut hasher);
         format!("{:016x}", hasher.finish())
     }
 }
@@ -137,7 +130,7 @@ pub struct ExternalToolExecutor {
     state: ExecutorState,
     executable: String,
     args: Vec<String>,
-    working_directory: String,
+    environment: EnvironmentConfig,
     output_format: OutputFormat,
     tool_version: Option<ToolVersionInfo>,
     cache: HashMap<String, String>,
@@ -155,6 +148,7 @@ impl ExternalToolExecutor {
             ],
             incremental: false,
             spawn_thread: false,
+            environment: EnvironmentConfig::default(),
         };
 
         Self {
@@ -162,7 +156,7 @@ impl ExternalToolExecutor {
             state: ExecutorState::Ready,
             executable: String::new(),
             args: Vec::new(),
-            working_directory: String::new(),
+            environment: EnvironmentConfig::default(),
             output_format: OutputFormat::Raw,
             tool_version: None,
             cache: HashMap::new(),
@@ -179,8 +173,8 @@ impl ExternalToolExecutor {
         self
     }
 
-    pub fn with_working_directory(mut self, wd: &str) -> Self {
-        self.working_directory = wd.to_string();
+    pub fn with_environment(mut self, env: EnvironmentConfig) -> Self {
+        self.environment = env;
         self
     }
 
@@ -276,15 +270,17 @@ impl Executor for ExternalToolExecutor {
         self.state = ExecutorState::CheckingCache;
 
         if self.output_format == OutputFormat::GraphFragments && !context.task_config.source.is_empty() {
-            let executable = expand_env_vars(&self.executable);
+            let executable = context.resolved_environment.expand(&self.executable);
             if self.tool_version.is_none() {
                 self.tool_version = Self::probe_tool_version(&executable);
             }
 
+            let env_fp = self.environment.fingerprint();
             let fp = CacheFingerprint::compute(
                 &context.task_config.source,
                 &self.tool_version,
                 &self.args,
+                &env_fp,
             );
             let key = fp.to_key();
 
@@ -314,7 +310,7 @@ impl Executor for ExternalToolExecutor {
             ));
         }
 
-        let executable = expand_env_vars(&self.executable);
+        let executable = context.resolved_environment.expand(&self.executable);
 
         if self.tool_version.is_none() && self.output_format == OutputFormat::GraphFragments {
             self.tool_version = Self::probe_tool_version(&executable);
@@ -322,7 +318,7 @@ impl Executor for ExternalToolExecutor {
 
         let mut command = std::process::Command::new(&executable);
         for arg in &self.args {
-            let expanded = expand_env_vars(arg);
+            let expanded = context.resolved_environment.expand(arg);
             command.arg(expanded);
         }
         command
@@ -330,12 +326,11 @@ impl Executor for ExternalToolExecutor {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
 
-        if !self.working_directory.is_empty() {
-            command.current_dir(&self.working_directory);
-        }
+        context.resolved_environment.apply_to_command(&mut command);
 
         if !context.task_config.source.is_empty() {
-            command.arg(&context.task_config.source);
+            let expanded_source = context.resolved_environment.expand(&context.task_config.source);
+            command.arg(&expanded_source);
         }
 
         for (key, value) in &context.task_config.params {
@@ -364,10 +359,12 @@ impl Executor for ExternalToolExecutor {
                             );
 
                             if !context.task_config.source.is_empty() {
+                                let env_fp = self.environment.fingerprint();
                                 let fp = CacheFingerprint::compute(
                                     &context.task_config.source,
                                     &self.tool_version,
                                     &self.args,
+                                    &env_fp,
                                 );
                                 self.cache.insert(context.task_id.clone(), fp.to_key());
                             }
@@ -446,5 +443,17 @@ impl Executor for ExternalToolExecutor {
 
     fn set_spawn_thread(&mut self, spawn_thread: bool) {
         self.descriptor.spawn_thread = spawn_thread;
+    }
+
+    fn set_environment(&mut self, env: crate::executor::EnvironmentConfig) {
+        self.descriptor.environment = env;
+    }
+
+    fn set_inputs(&mut self, inputs: Vec<crate::executor::DataDescriptor>) {
+        self.descriptor.inputs = inputs;
+    }
+
+    fn set_outputs(&mut self, outputs: Vec<crate::executor::DataDescriptor>) {
+        self.descriptor.outputs = outputs;
     }
 }

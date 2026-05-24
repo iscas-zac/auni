@@ -35,6 +35,7 @@ impl JavaExecutor {
             ],
             incremental: false,
             spawn_thread: false,
+            environment: crate::executor::EnvironmentConfig::default(),
         };
 
         Self {
@@ -184,5 +185,17 @@ impl Executor for JavaExecutor {
 
     fn set_spawn_thread(&mut self, spawn_thread: bool) {
         self.descriptor.spawn_thread = spawn_thread;
+    }
+
+    fn set_environment(&mut self, env: crate::executor::EnvironmentConfig) {
+        self.descriptor.environment = env;
+    }
+
+    fn set_inputs(&mut self, inputs: Vec<crate::executor::DataDescriptor>) {
+        self.descriptor.inputs = inputs;
+    }
+
+    fn set_outputs(&mut self, outputs: Vec<crate::executor::DataDescriptor>) {
+        self.descriptor.outputs = outputs;
     }
 }
