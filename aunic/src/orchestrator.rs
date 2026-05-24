@@ -5,7 +5,7 @@ use tokio::sync::{mpsc, oneshot, broadcast};
 
 use crate::worker_manager::WorkerManager;
 use crate::pb::OrchestrationMessage;
-use crate::graph::{Graph, NodeId, Edge, Relation, Confidence, Provenance, NodeType, KShortestPathsResult};
+use crate::graph::{Graph, NodeId, Edge, Relation, Confidence, Provenance, NodeType, RichPath};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum TaskResult {
@@ -105,7 +105,7 @@ pub enum GraphQueryType {
     NodesByType { node_type: NodeType },
     NodeByName { name: String },
     EdgesByRelation { relation: String },
-    KShortestPaths { from_name: String, to_name: String, k: usize },
+    ShortestPath { from_name: String, to_name: String },
     Stats,
 }
 
@@ -114,7 +114,7 @@ pub enum GraphQueryResult {
     Nodes { nodes: Vec<crate::graph::Node> },
     Edges { edges: Vec<Edge> },
     NodeIds { ids: Vec<NodeId> },
-    KShortestPathsResult { result: KShortestPathsResult },
+    ShortestPathResult { result: Option<RichPath> },
     Stats { node_count: usize, edge_count: usize },
     Empty,
 }
@@ -201,6 +201,10 @@ impl GlobalBlackboard {
         fragment_nodes: Vec<FragmentNode>,
         fragment_edges: Vec<FragmentEdge>,
     ) -> (usize, usize) {
+        let _timer = crate::perf::ScopeTimer::new(format!(
+            "merge_fragment({} nodes, {} edges)",
+            fragment_nodes.len(), fragment_edges.len()
+        ));
         let mut nodes_added = 0usize;
         let mut edges_added = 0usize;
 
@@ -744,23 +748,14 @@ impl Orchestrator {
                 let rel = parse_relation(&relation);
                 GraphQueryResult::Edges { edges: graph.find_edges_by_relation(rel) }
             }
-            GraphQueryType::KShortestPaths { from_name, to_name, k } => {
+            GraphQueryType::ShortestPath { from_name, to_name } => {
                 let from_id = self.blackboard.node_name_to_id(&from_name);
                 let to_id = self.blackboard.node_name_to_id(&to_name);
-                match (from_id, to_id) {
-                    (Some(fid), Some(tid)) => {
-                        let result = graph.find_k_shortest_paths(fid, tid, k);
-                        GraphQueryResult::KShortestPathsResult { result }
-                    }
-                    _ => {
-                        GraphQueryResult::KShortestPathsResult {
-                            result: KShortestPathsResult {
-                                paths: Vec::new(),
-                                unreachable: true,
-                            },
-                        }
-                    }
-                }
+                let result = match (from_id, to_id) {
+                    (Some(fid), Some(tid)) => graph.find_shortest_path(fid, tid),
+                    _ => None,
+                };
+                GraphQueryResult::ShortestPathResult { result }
             }
             GraphQueryType::Stats => {
                 GraphQueryResult::Stats {

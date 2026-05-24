@@ -79,6 +79,7 @@ impl Executor for JniLinkerExecutor {
     }
 
     fn execute(&mut self, context: TaskContext) -> Result<ExecutorOutput, String> {
+        let _timer = crate::perf::ScopeTimer::new("jni_linker_execute");
         self.state = ExecutorState::Running;
 
         let command = format!("link jni: methods={} functions={}",

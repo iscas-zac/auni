@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::path::Path;
 
 use aunic::{
-    GlobalBlackboard, NodeType, init_logger, KShortestPathsResult,
-    ExecutorRegistry, ExecutionDag, ExecutorTaskConfig,
+    GlobalBlackboard, NodeType, init_logger,
+    ExecutorRegistry, ExecutionDag,
     GraphSearchExecutor,
     run_dag, Executor, load_executors_from_toml,
 };
@@ -17,16 +17,23 @@ fn main() {
     println!("1. Loading executors from TOML config with declared inputs/outputs");
     println!("2. DAG construction from data dependencies");
     println!("3. Topological execution order with incremental checking");
-    println!("4. Finding K shortest call paths between two functions");
+    println!("4. Finding shortest call path with cycle detection");
     println!();
 
-    let config_path = Path::new("examples/jni_example/jni.toml");
+    let root = std::env::current_dir().unwrap_or_default();
+    let project_root = if root.file_name().map(|n| n == "aunic").unwrap_or(false) {
+        root.parent().unwrap_or(&root).to_path_buf()
+    } else {
+        root.clone()
+    };
+    unsafe { std::env::set_var("AUNI_PROJECT_ROOT", &project_root); }
+    let config_path = project_root.join("aunic").join("examples").join("jni_example").join("jni.toml");
     let blackboard = Arc::new(GlobalBlackboard::new());
 
     println!("=== Step 1: Load executors from TOML ===");
     println!("  Config: {:?}", config_path);
 
-    let (mut registry, task_configs) = load_executors_from_toml(config_path)
+    let (mut registry, task_configs) = load_executors_from_toml(&config_path)
         .expect("Failed to load executor config");
 
     for name in registry.names() {
@@ -34,55 +41,6 @@ fn main() {
         let desc = executor.descriptor();
         println!("  [{}] type={} version={} incremental={} spawn_thread={}",
             desc.name, desc.executor_type, desc.version, desc.incremental, desc.spawn_thread);
-        if desc.inputs.is_empty() {
-            println!("    inputs: (none)");
-        } else {
-            println!("    inputs:");
-            for input in &desc.inputs {
-                let from_str = input.from.as_ref().map(|f| format!(" (from: {})", f)).unwrap_or_default();
-                match &input.data_type {
-                    aunic::DataType::SourceCode { languages } => {
-                        println!("      - {}{}: SourceCode {{ languages: [{}] }}", input.name, from_str, languages.join(", "));
-                    }
-                    aunic::DataType::GraphNodes { node_types } => {
-                        println!("      - {}{}: GraphNodes {{ node_types: [{}] }}", input.name, from_str, node_types.join(", "));
-                    }
-                    aunic::DataType::GraphEdges { relations } => {
-                        println!("      - {}{}: GraphEdges {{ relations: [{}] }}", input.name, from_str, relations.join(", "));
-                    }
-                    aunic::DataType::QueryResult => {
-                        println!("      - {}{}: QueryResult", input.name, from_str);
-                    }
-                    aunic::DataType::Custom(s) => {
-                        println!("      - {}{}: Custom({})", input.name, from_str, s);
-                    }
-                }
-            }
-        }
-        if desc.outputs.is_empty() {
-            println!("    outputs: (none)");
-        } else {
-            println!("    outputs:");
-            for output in &desc.outputs {
-                match &output.data_type {
-                    aunic::DataType::SourceCode { languages } => {
-                        println!("      - {}: SourceCode {{ languages: [{}] }}", output.name, languages.join(", "));
-                    }
-                    aunic::DataType::GraphNodes { node_types } => {
-                        println!("      - {}: GraphNodes {{ node_types: [{}] }}", output.name, node_types.join(", "));
-                    }
-                    aunic::DataType::GraphEdges { relations } => {
-                        println!("      - {}: GraphEdges {{ relations: [{}] }}", output.name, relations.join(", "));
-                    }
-                    aunic::DataType::QueryResult => {
-                        println!("      - {}: QueryResult", output.name);
-                    }
-                    aunic::DataType::Custom(s) => {
-                        println!("      - {}: Custom({})", output.name, s);
-                    }
-                }
-            }
-        }
     }
 
     println!("\n=== Step 2: Build DAG from data dependencies ===");
@@ -92,12 +50,6 @@ fn main() {
     println!("  Execution order:");
     for (level, executors) in dag.execution_order().iter().enumerate() {
         println!("    Level {}: {}", level, executors.join(", "));
-    }
-
-    for name in registry.names() {
-        let deps = dag.dependencies_of(&name);
-        let dependents = dag.dependents_of(&name);
-        println!("  [{}] depends on: {:?}, depended by: {:?}", name, deps, dependents);
     }
 
     println!("\n=== Step 3: Execute DAG ===");
@@ -112,34 +64,14 @@ fn main() {
         let status = if output.success { "OK" } else { "FAIL" };
         println!("  [{}] {} -> +{} nodes, +{} edges",
             status, output.task_name, output.nodes_added, output.edges_added);
-        if let Some(err) = &output.error {
-            println!("    Error: {}", err);
-        }
-        match &output.provenance {
-            Some(prov) => {
-                println!("    Provenance:");
-                println!("      id: {}", prov.id);
-                println!("      timestamp: {}", prov.timestamp);
-                println!("      executor: {} v{} ({})", prov.tool_name, prov.tool_version, prov.compilation_phase);
-                println!("      command: {}", prov.command);
-                if !prov.source_hashes.is_empty() {
-                    println!("      source_hashes:");
-                    for (path, hash) in &prov.source_hashes {
-                        println!("        {} -> {}", path, hash);
-                    }
-                }
-                if let Some(commit) = &prov.git_commit {
-                    println!("      git_commit: {}", &commit[..8.min(commit.len())]);
-                }
-                if !prov.dependency_ids.is_empty() {
-                    println!("      dependency_ids: [{}]", prov.dependency_ids.join(", "));
-                }
-                if !prov.toolchain_version.is_empty() {
-                    println!("      toolchain_version: {}", prov.toolchain_version);
-                }
+        if let Some(ref prov) = output.provenance {
+            println!("    provenance: tool={} v={} phase={} ts={}",
+                prov.tool_name, prov.tool_version, prov.compilation_phase, prov.timestamp);
+            if !prov.source_hashes.is_empty() {
+                println!("    source_hashes: {:?}", prov.source_hashes);
             }
-            None => {
-                println!("    Provenance: (none)");
+            if let Some(ref deps) = prov.tool_dependencies {
+                println!("    tool_dependencies: {}", deps);
             }
         }
     }
@@ -176,20 +108,10 @@ fn main() {
     assert_eq!(jni_functions.len(), 4, "Should find 4 JNI native functions, got {}", jni_functions.len());
     println!("  ASSERT PASS: {} JNI native functions found", jni_functions.len());
 
-    println!("\n=== Step 5: Show call edges ===");
-    let call_edges = graph.find_edges_by_relation(aunic::Relation::Calls);
-    println!("  Call edges ({}):", call_edges.len());
-    for edge in &call_edges {
-        let from_name = graph.get_node(edge.from).map(|n| n.name.clone()).unwrap_or_default();
-        let to_name = graph.get_node(edge.to).map(|n| n.name.clone()).unwrap_or_default();
-        println!("    {} --[calls]--> {}", from_name, to_name);
-    }
-
-    println!("\n=== Step 6: Find K shortest call paths using GraphSearchExecutor ===");
+    println!("\n=== Step 5: Find shortest call paths ===");
 
     let searcher = GraphSearchExecutor::new("search", "0.1.0");
 
-    let k = 10;
     let queries: Vec<(&str, &str)> = vec![
         ("processData", "Java_com_example_jni_NativeCalculator_add"),
         ("formatResult", "Java_com_example_jni_NativeCalculator_processString"),
@@ -197,23 +119,22 @@ fn main() {
     ];
 
     for (from, to) in &queries {
-        println!("\n  Query: {} --calls--> {} (top {})", from, to, k);
-        match searcher.find_k_shortest_paths_by_name(&blackboard, from, to, k) {
-            Some(result) => {
-                println!("  Result: {}", searcher.format_k_shortest_paths(&blackboard, &result, from, to));
+        println!("\n  Query: {} --calls--> {}", from, to);
+        match searcher.find_path_by_name(&blackboard, from, to) {
+            Some(rp) => {
+                println!("  Shortest: {}", rp.format_short(graph));
+                if !rp.cycles.is_empty() {
+                    println!("  With cycles: {}", rp.format_with_cycles(graph));
+                    println!("  Length: {}, Available cycles: {}", rp.length(), rp.cycles.len());
+                } else {
+                    println!("  Length: {}, No cycles", rp.length());
+                }
             }
             None => {
-                println!("  Result: UNREACHABLE - Could not find nodes for '{}' or '{}' in graph", from, to);
+                println!("  UNREACHABLE");
             }
         }
     }
-
-    println!("\n  Query: unreachable_test --calls--> nonexistent (top 10)");
-    let result = KShortestPathsResult {
-        paths: Vec::new(),
-        unreachable: true,
-    };
-    println!("  Result: {}", searcher.format_k_shortest_paths(&blackboard, &result, "unreachable_test", "nonexistent"));
 
     println!("\n=== ALL STEPS COMPLETED ===");
     println!("JNI demo: {} nodes, {} edges", total_nodes, total_edges);

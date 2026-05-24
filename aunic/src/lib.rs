@@ -1,5 +1,6 @@
 mod grpc_server;
 pub mod logger;
+pub mod perf;
 pub mod worker_manager;
 pub mod orchestrator;
 pub mod lsp_server;
@@ -24,7 +25,7 @@ pub use location::{FileId, FilePosition, TextRange, TextPosition, LocationBuilde
 pub use rust_analyzer::{RustFunctionParser, FunctionInfo, FunctionParameter, parse_function, parse_all_functions, parse_function_by_name};
 pub use cross_function_analyzer::{CrossFunctionAnalyzer, FunctionAnalysis, AliasInfo, analyze_cross_function};
 pub use multi_file_analyzer::{MultiFileAnalyzer, VariableId, VariableOccurrence, FileSymbolInfo, FunctionSymbolInfo, VariableInfo};
-pub use graph::{Graph, Node, NodeId, NodeType, Edge, EdgeId, Relation, Confidence, Provenance, KShortestPathsResult};
+pub use graph::{Graph, Node, NodeId, NodeType, Edge, EdgeId, Relation, Confidence, Provenance, RichPath, CycleAnchor};
 pub use treesitter::{JavaSourceAnalyzer, JavaMethodInfo, JavaClassInfo, JavaFieldInfo, SourceAnalyzer, JavaSourceAnalysisTask, CppSourceAnalyzer, CFunctionInfo, CClassInfo, CppSourceAnalysisTask};
 pub use analysis_task::{AnalysisTask, AnalysisResult, NodeIndex, NodeMatcher, DefaultNodeMatcher, AnalysisTaskRunner, AnalysisTaskConfig, TaskType, NodeMatchResult, MatchConfidence, load_task_config_from_toml};
 pub use executor::{

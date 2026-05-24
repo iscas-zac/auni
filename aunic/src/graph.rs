@@ -154,6 +154,8 @@ pub struct Provenance {
     pub git_commit: Option<String>,
     #[serde(default)]
     pub dependency_ids: Vec<String>,
+    #[serde(default)]
+    pub tool_dependencies: Option<String>,
 }
 
 impl Provenance {
@@ -182,6 +184,7 @@ impl Provenance {
             source_hashes: std::collections::HashMap::new(),
             git_commit: None,
             dependency_ids: Vec::new(),
+            tool_dependencies: None,
         }
     }
 
@@ -233,6 +236,11 @@ impl Provenance {
         self.dependency_ids.push(id.to_string());
         self
     }
+
+    pub fn with_tool_dependencies(mut self, deps: String) -> Self {
+        self.tool_dependencies = Some(deps);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,21 +271,187 @@ impl Edge {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KShortestPathsResult {
-    pub paths: Vec<Vec<NodeId>>,
+pub struct CycleAnchor {
+    pub anchor_index: usize,
+    pub cycle: Vec<NodeId>,
+}
+
+impl CycleAnchor {
+    pub fn new(anchor_index: usize, cycle: Vec<NodeId>) -> Self {
+        Self { anchor_index, cycle }
+    }
+
+    pub fn contains_node(&self, node_id: NodeId) -> bool {
+        self.cycle.contains(&node_id)
+    }
+
+    pub fn visits_of(&self, node_id: NodeId) -> usize {
+        if self.cycle.len() <= 1 {
+            return 0;
+        }
+        self.cycle[1..].iter().filter(|&&n| n == node_id).count()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RichPath {
+    pub base: Vec<NodeId>,
+    pub cycles: Vec<CycleAnchor>,
     pub unreachable: bool,
 }
 
-impl KShortestPathsResult {
-    pub fn path_names(&self, graph: &Graph) -> Vec<Vec<String>> {
-        self.paths
-            .iter()
-            .map(|path| {
-                path.iter()
-                    .filter_map(|&id| graph.get_node(id).map(|n| n.name.clone()))
-                    .collect()
-            })
-            .collect()
+impl RichPath {
+    pub fn unreachable() -> Self {
+        Self {
+            base: Vec::new(),
+            cycles: Vec::new(),
+            unreachable: true,
+        }
+    }
+
+    pub fn shortest(&self) -> &[NodeId] {
+        &self.base
+    }
+
+    pub fn length(&self) -> usize {
+        if self.base.is_empty() { 0 } else { self.base.len() - 1 }
+    }
+
+    pub fn node_visits_in_base(&self, node_id: NodeId) -> usize {
+        self.base.iter().filter(|&&n| n == node_id).count()
+    }
+
+    pub fn cycles_through(&self, node_id: NodeId) -> Vec<&CycleAnchor> {
+        self.cycles.iter().filter(|c| c.contains_node(node_id)).collect()
+    }
+
+    pub fn with_node_visits(&self, requirements: &[(NodeId, usize)]) -> Option<Vec<NodeId>> {
+        if self.unreachable || self.base.is_empty() {
+            return None;
+        }
+
+        let mut path = self.base.clone();
+        let mut insertions: Vec<(usize, Vec<NodeId>)> = Vec::new();
+
+        for &(node_id, required_count) in requirements {
+            let base_count = self.node_visits_in_base(node_id);
+            if base_count >= required_count {
+                continue;
+            }
+
+            let remaining = required_count - base_count;
+            let available: Vec<&CycleAnchor> = self.cycles_through(node_id);
+            if available.is_empty() {
+                return None;
+            }
+
+            let mut still_need = remaining;
+            for anchor in &available {
+                if still_need == 0 { break; }
+                let per_visit = anchor.visits_of(node_id);
+                let times = (still_need + per_visit - 1) / per_visit;
+                for _ in 0..times {
+                    insertions.push((anchor.anchor_index, anchor.cycle.clone()));
+                }
+                still_need = still_need.saturating_sub(times * per_visit);
+            }
+            if still_need > 0 {
+                return None;
+            }
+        }
+
+        if insertions.is_empty() {
+            return Some(path);
+        }
+
+        insertions.sort_by_key(|(idx, _)| *idx);
+        let mut offset = 0usize;
+        for (anchor_idx, cycle) in insertions {
+            let insert_at = anchor_idx + 1 + offset;
+            if cycle.len() > 1 {
+                path.splice(insert_at..insert_at, cycle[1..].iter().copied());
+                offset += cycle.len() - 1;
+            }
+        }
+
+        Some(path)
+    }
+
+    pub fn format_short(&self, graph: &Graph) -> String {
+        if self.unreachable {
+            return "UNREACHABLE".to_string();
+        }
+        self.base.iter()
+            .filter_map(|&id| graph.get_node(id).map(|n| {
+                n.name.split('(').next().unwrap_or(&n.name).to_string()
+            }))
+            .collect::<Vec<_>>()
+            .join(" -> ")
+    }
+
+    pub fn format_with_cycles(&self, graph: &Graph) -> String {
+        if self.unreachable {
+            return "UNREACHABLE".to_string();
+        }
+        if self.cycles.is_empty() {
+            return self.format_short(graph);
+        }
+
+        let mut parts: Vec<String> = Vec::new();
+        let mut cycle_map: std::collections::HashMap<usize, Vec<&CycleAnchor>> = std::collections::HashMap::new();
+        for c in &self.cycles {
+            cycle_map.entry(c.anchor_index).or_default().push(c);
+        }
+
+        for (i, &node_id) in self.base.iter().enumerate() {
+            let name = graph.get_node(node_id)
+                .map(|n| n.name.split('(').next().unwrap_or(&n.name).to_string())
+                .unwrap_or_else(|| format!("{:?}", node_id));
+            parts.push(name);
+
+            if let Some(anchors) = cycle_map.get(&i) {
+                for anchor in anchors {
+                    let cycle_str: Vec<String> = anchor.cycle.iter()
+                        .filter_map(|&nid| graph.get_node(nid).map(|n| {
+                            n.name.split('(').next().unwrap_or(&n.name).to_string()
+                        }))
+                        .collect();
+                    parts.push(format!("[{}]", cycle_str.join(" -> ")));
+                }
+            }
+        }
+
+        parts.join(" -> ")
+    }
+
+    pub fn format_summary(&self, graph: &Graph) -> String {
+        if self.unreachable {
+            return "UNREACHABLE".to_string();
+        }
+        let mut lines = Vec::new();
+        lines.push(format!(
+            "Path: {} (length {})",
+            self.format_short(graph),
+            self.length()
+        ));
+        if !self.cycles.is_empty() {
+            lines.push(format!("  {} cycle(s) available for extension:", self.cycles.len()));
+            for (i, anchor) in self.cycles.iter().enumerate() {
+                let anchor_name = graph.get_node(self.base[anchor.anchor_index])
+                    .map(|n| n.name.split('(').next().unwrap_or(&n.name).to_string())
+                    .unwrap_or_else(|| format!("{:?}", self.base[anchor.anchor_index]));
+                let cycle_str: Vec<String> = anchor.cycle.iter()
+                    .filter_map(|&nid| graph.get_node(nid).map(|n| {
+                        n.name.split('(').next().unwrap_or(&n.name).to_string()
+                    }))
+                    .collect();
+                lines.push(format!(
+                    "    cycle {}: at {} -> [{}]",
+                    i + 1, anchor_name, cycle_str.join(" -> ")
+                ));
+            }
+        }
+        lines.join("\n")
     }
 }
 
@@ -287,8 +461,8 @@ pub struct EdgeId(pub u64);
 pub struct Graph {
     nodes: DashMap<NodeId, Node>,
     edges: DashMap<EdgeId, Edge>,
-    outgoing_edges: DashMap<NodeId, HashSet<EdgeId>>,
-    incoming_edges: DashMap<NodeId, HashSet<EdgeId>>,
+    outgoing: DashMap<NodeId, Vec<(NodeId, EdgeId)>>,
+    incoming: DashMap<NodeId, Vec<(NodeId, EdgeId)>>,
     next_node_id: AtomicU64,
     next_edge_id: AtomicU64,
 }
@@ -298,8 +472,8 @@ impl Graph {
         Self {
             nodes: DashMap::new(),
             edges: DashMap::new(),
-            outgoing_edges: DashMap::new(),
-            incoming_edges: DashMap::new(),
+            outgoing: DashMap::new(),
+            incoming: DashMap::new(),
             next_node_id: AtomicU64::new(1),
             next_edge_id: AtomicU64::new(1),
         }
@@ -309,8 +483,8 @@ impl Graph {
         Self {
             nodes: DashMap::with_capacity(node_capacity),
             edges: DashMap::with_capacity(edge_capacity),
-            outgoing_edges: DashMap::with_capacity(node_capacity),
-            incoming_edges: DashMap::with_capacity(node_capacity),
+            outgoing: DashMap::with_capacity(node_capacity),
+            incoming: DashMap::with_capacity(node_capacity),
             next_node_id: AtomicU64::new(1),
             next_edge_id: AtomicU64::new(1),
         }
@@ -370,13 +544,13 @@ impl Graph {
 
     pub fn remove_node(&self, id: NodeId) -> Option<Node> {
         if let Some((_, node)) = self.nodes.remove(&id) {
-            if let Some((_, edge_ids)) = self.outgoing_edges.remove(&id) {
-                for edge_id in edge_ids {
+            if let Some((_, adj)) = self.outgoing.remove(&id) {
+                for (_, edge_id) in adj {
                     self.edges.remove(&edge_id);
                 }
             }
-            if let Some((_, edge_ids)) = self.incoming_edges.remove(&id) {
-                for edge_id in edge_ids {
+            if let Some((_, adj)) = self.incoming.remove(&id) {
+                for (_, edge_id) in adj {
                     self.edges.remove(&edge_id);
                 }
             }
@@ -388,17 +562,19 @@ impl Graph {
 
     pub fn add_edge(&self, edge: Edge) -> EdgeId {
         let id = EdgeId(self.next_edge_id.fetch_add(1, Ordering::SeqCst));
-        
-        self.outgoing_edges
-            .entry(edge.from)
-            .or_insert_with(HashSet::new)
-            .insert(id);
-        
-        self.incoming_edges
-            .entry(edge.to)
-            .or_insert_with(HashSet::new)
-            .insert(id);
-        
+        let from = edge.from;
+        let to = edge.to;
+
+        self.outgoing
+            .entry(from)
+            .or_insert_with(Vec::new)
+            .push((to, id));
+
+        self.incoming
+            .entry(to)
+            .or_insert_with(Vec::new)
+            .push((from, id));
+
         self.edges.insert(id, edge);
         id
     }
@@ -421,11 +597,11 @@ impl Graph {
 
     pub fn remove_edge(&self, id: EdgeId) -> Option<Edge> {
         if let Some((_, edge)) = self.edges.remove(&id) {
-            if let Some(mut outgoing) = self.outgoing_edges.get_mut(&edge.from) {
-                outgoing.remove(&id);
+            if let Some(mut adj) = self.outgoing.get_mut(&edge.from) {
+                adj.retain(|(_, eid)| *eid != id);
             }
-            if let Some(mut incoming) = self.incoming_edges.get_mut(&edge.to) {
-                incoming.remove(&id);
+            if let Some(mut adj) = self.incoming.get_mut(&edge.to) {
+                adj.retain(|(_, eid)| *eid != id);
             }
             Some(edge)
         } else {
@@ -434,41 +610,39 @@ impl Graph {
     }
 
     pub fn outgoing_edges(&self, node_id: NodeId) -> Vec<Edge> {
-        self.outgoing_edges
+        self.outgoing
             .get(&node_id)
-            .map(|edge_ids| {
-                edge_ids
-                    .iter()
-                    .filter_map(|id| self.edges.get(id).map(|e| e.clone()))
+            .map(|adj| {
+                adj.iter()
+                    .filter_map(|(_, eid)| self.edges.get(eid).map(|e| e.clone()))
                     .collect()
             })
             .unwrap_or_default()
     }
 
     pub fn incoming_edges(&self, node_id: NodeId) -> Vec<Edge> {
-        self.incoming_edges
+        self.incoming
             .get(&node_id)
-            .map(|edge_ids| {
-                edge_ids
-                    .iter()
-                    .filter_map(|id| self.edges.get(id).map(|e| e.clone()))
+            .map(|adj| {
+                adj.iter()
+                    .filter_map(|(_, eid)| self.edges.get(eid).map(|e| e.clone()))
                     .collect()
             })
             .unwrap_or_default()
     }
 
     pub fn successors(&self, node_id: NodeId) -> Vec<NodeId> {
-        self.outgoing_edges(node_id)
-            .iter()
-            .map(|edge| edge.to)
-            .collect()
+        self.outgoing
+            .get(&node_id)
+            .map(|adj| adj.iter().map(|(nid, _)| *nid).collect())
+            .unwrap_or_default()
     }
 
     pub fn predecessors(&self, node_id: NodeId) -> Vec<NodeId> {
-        self.incoming_edges(node_id)
-            .iter()
-            .map(|edge| edge.from)
-            .collect()
+        self.incoming
+            .get(&node_id)
+            .map(|adj| adj.iter().map(|(nid, _)| *nid).collect())
+            .unwrap_or_default()
     }
 
     pub fn find_edges_by_relation(&self, relation: Relation) -> Vec<Edge> {
@@ -511,6 +685,42 @@ impl Graph {
         self.edges.len()
     }
 
+    pub fn estimated_memory_bytes(&self) -> usize {
+        let node_size: usize = self.nodes.iter().map(|n| {
+            8 + 8 + n.node_type.0.len() + n.name.len() + 16 + 8
+        }).sum();
+        let edge_size: usize = self.edges.iter().map(|e| {
+            8 + 8 + 4 + 4 + e.provenance.id.len()
+                + e.provenance.tool_name.len()
+                + e.provenance.tool_version.len()
+                + e.provenance.compilation_phase.len()
+                + e.provenance.command.len()
+                + e.provenance.environment.len()
+                + e.provenance.toolchain_version.len()
+                + e.provenance.source_hashes.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>()
+                + e.provenance.git_commit.as_ref().map(|s| s.len()).unwrap_or(0)
+                + e.provenance.dependency_ids.iter().map(|s| s.len()).sum::<usize>()
+        }).sum();
+        let adj_size: usize = self.outgoing.iter().map(|entry| {
+            8 + entry.value().len() * 16
+        }).sum::<usize>() + self.incoming.iter().map(|entry| {
+            8 + entry.value().len() * 16
+        }).sum::<usize>();
+        let dashmap_overhead = (self.nodes.len() + self.edges.len()
+            + self.outgoing.len() + self.incoming.len()) * 64;
+        node_size + edge_size + adj_size + dashmap_overhead
+    }
+
+    pub fn log_stats(&self, label: &str) {
+        let mem = self.estimated_memory_bytes();
+        log::info!(
+            target: "aunic::perf",
+            "[graph::{}] nodes={} edges={} mem={}",
+            label, self.node_count(), self.edge_count(),
+            crate::perf::format_bytes(mem),
+        );
+    }
+
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
@@ -518,8 +728,8 @@ impl Graph {
     pub fn clear(&self) {
         self.nodes.clear();
         self.edges.clear();
-        self.outgoing_edges.clear();
-        self.incoming_edges.clear();
+        self.outgoing.clear();
+        self.incoming.clear();
         self.next_node_id.store(1, Ordering::SeqCst);
         self.next_edge_id.store(1, Ordering::SeqCst);
     }
@@ -537,13 +747,9 @@ impl Graph {
     }
 
     pub fn has_edge(&self, from: NodeId, to: NodeId) -> bool {
-        self.outgoing_edges
+        self.outgoing
             .get(&from)
-            .map(|edges| {
-                edges
-                    .iter()
-                    .any(|edge_id| self.edges.get(edge_id).map(|e| e.to == to).unwrap_or(false))
-            })
+            .map(|adj| adj.iter().any(|(nid, _)| *nid == to))
             .unwrap_or(false)
     }
 
@@ -656,118 +862,77 @@ impl Graph {
         visited
     }
 
-    pub fn find_k_shortest_paths(
-        &self,
-        from: NodeId,
-        to: NodeId,
-        k: usize,
-    ) -> KShortestPathsResult {
-        let first_path = match self.find_path(from, to) {
-            Some(p) => p,
-            None => {
-                return KShortestPathsResult {
-                    paths: Vec::new(),
-                    unreachable: true,
-                };
-            }
-        };
+    pub fn find_shortest_path(&self, from: NodeId, to: NodeId) -> Option<RichPath> {
+        let _timer = crate::perf::ScopeTimer::new(format!(
+            "find_shortest_path(nodes={}, edges={})",
+            self.node_count(), self.edge_count()
+        ));
 
-        let mut a_paths: Vec<Vec<NodeId>> = vec![first_path];
-        let mut b_paths: Vec<(usize, Vec<NodeId>)> = Vec::new();
-
-        for path_idx in 1..k {
-            let prev_path = &a_paths[path_idx - 1];
-
-            for spur_index in 0..prev_path.len().saturating_sub(1) {
-                let spur_node = prev_path[spur_index];
-                let root_path: Vec<NodeId> = prev_path[..=spur_index].to_vec();
-
-                let mut removed_edges: HashSet<(NodeId, NodeId)> = HashSet::new();
-
-                for path in &a_paths {
-                    if path.len() > spur_index && path[..=spur_index] == root_path[..] {
-                        if spur_index + 1 < path.len() {
-                            removed_edges.insert((path[spur_index], path[spur_index + 1]));
-                        }
-                    }
-                }
-
-                let root_path_inner_nodes: HashSet<NodeId> =
-                    root_path[..root_path.len().saturating_sub(1)]
-                        .iter()
-                        .copied()
-                        .collect();
-
-                let spur_path = self.find_path_with_exclusions(
-                    spur_node,
-                    to,
-                    &removed_edges,
-                    &root_path_inner_nodes,
-                );
-
-                if let Some(sp) = spur_path {
-                    let mut total_path = root_path.clone();
-                    total_path.extend_from_slice(&sp[1..]);
-
-                    let cost = total_path.len();
-                    if !b_paths.iter().any(|(_, p)| *p == total_path) {
-                        b_paths.push((cost, total_path));
-                    }
-                }
-            }
-
-            if b_paths.is_empty() {
-                break;
-            }
-
-            b_paths.sort_by_key(|(c, _)| *c);
-            a_paths.push(b_paths.remove(0).1);
-        }
-
-        KShortestPathsResult {
-            paths: a_paths,
+        let base = self.find_path(from, to)?;
+        let cycles = self.find_cycles_for_path(&base);
+        Some(RichPath {
+            base,
+            cycles,
             unreachable: false,
-        }
+        })
     }
 
-    fn find_path_with_exclusions(
-        &self,
-        from: NodeId,
-        to: NodeId,
-        excluded_edges: &HashSet<(NodeId, NodeId)>,
-        excluded_nodes: &HashSet<NodeId>,
-    ) -> Option<Vec<NodeId>> {
-        use std::collections::VecDeque;
-
-        let mut visited = HashSet::new();
-        let mut queue: VecDeque<(NodeId, Vec<NodeId>)> = VecDeque::new();
-
-        visited.insert(from);
-        queue.push_back((from, vec![from]));
-
-        while let Some((current, path)) = queue.pop_front() {
-            if current == to {
-                return Some(path);
+    pub fn find_cycles_from(&self, start: NodeId, max_depth: usize) -> Vec<Vec<NodeId>> {
+        fn dfs(
+            graph: &Graph,
+            current: NodeId,
+            target: NodeId,
+            path: &mut Vec<NodeId>,
+            visited: &mut HashSet<NodeId>,
+            results: &mut Vec<Vec<NodeId>>,
+            max_depth: usize,
+        ) {
+            if path.len() > max_depth {
+                return;
             }
 
-            for successor in self.successors(current) {
-                if excluded_nodes.contains(&successor) {
-                    continue;
-                }
-                if excluded_edges.contains(&(current, successor)) {
-                    continue;
-                }
-                if !visited.contains(&successor) {
+            for successor in graph.successors(current) {
+                if successor == target {
+                    let mut cycle = path.clone();
+                    cycle.push(target);
+                    results.push(cycle);
+                } else if !visited.contains(&successor) {
                     visited.insert(successor);
-                    let mut new_path = path.clone();
-                    new_path.push(successor);
-                    queue.push_back((successor, new_path));
+                    path.push(successor);
+                    dfs(graph, successor, target, path, visited, results, max_depth);
+                    path.pop();
+                    visited.remove(&successor);
                 }
             }
         }
 
-        None
+        let mut results = Vec::new();
+        let mut path = vec![start];
+        let mut visited = HashSet::new();
+        visited.insert(start);
+
+        dfs(self, start, start, &mut path, &mut visited, &mut results, max_depth);
+
+        results
     }
+
+    fn find_cycles_for_path(&self, base: &Vec<NodeId>) -> Vec<CycleAnchor> {
+        let max_cycle_depth = 8;
+        let mut anchors = Vec::new();
+
+        for (idx, &node_id) in base.iter().enumerate() {
+            let cycles = self.find_cycles_from(node_id, max_cycle_depth);
+            for cycle in cycles {
+                anchors.push(CycleAnchor::new(idx, cycle));
+            }
+        }
+
+        let mut seen: HashSet<Vec<NodeId>> = HashSet::new();
+        anchors.retain(|a| seen.insert(a.cycle.clone()));
+
+        anchors
+    }
+
 }
 
 impl Default for Graph {
@@ -970,7 +1135,7 @@ mod tests {
     }
 
     #[test]
-    fn test_k_shortest_paths_simple() {
+    fn test_find_shortest_path_simple() {
         let graph = Graph::new();
 
         let n1 = graph.create_node("function", "main");
@@ -984,28 +1149,22 @@ mod tests {
         graph.create_edge(n1, n3, Relation::Calls, Confidence::Must, prov.clone());
         graph.create_edge(n3, n4, Relation::Calls, Confidence::Must, prov);
 
-        let result = graph.find_k_shortest_paths(n1, n4, 10);
-        assert!(!result.unreachable);
-        assert_eq!(result.paths.len(), 2);
-
-        assert!(result.paths.iter().any(|p| *p == vec![n1, n2, n4]));
-        assert!(result.paths.iter().any(|p| *p == vec![n1, n3, n4]));
+        let rp = graph.find_shortest_path(n1, n4).unwrap();
+        assert!(rp.base == vec![n1, n2, n4] || rp.base == vec![n1, n3, n4]);
     }
 
     #[test]
-    fn test_k_shortest_paths_unreachable() {
+    fn test_find_shortest_path_unreachable() {
         let graph = Graph::new();
 
         let n1 = graph.create_node("function", "main");
         let n2 = graph.create_node("function", "foo");
 
-        let result = graph.find_k_shortest_paths(n1, n2, 10);
-        assert!(result.unreachable);
-        assert!(result.paths.is_empty());
+        assert!(graph.find_shortest_path(n1, n2).is_none());
     }
 
     #[test]
-    fn test_k_shortest_paths_single_path() {
+    fn test_find_shortest_path_single_path() {
         let graph = Graph::new();
 
         let n1 = graph.create_node("function", "a");
@@ -1016,14 +1175,12 @@ mod tests {
         graph.create_edge(n1, n2, Relation::Calls, Confidence::Must, prov.clone());
         graph.create_edge(n2, n3, Relation::Calls, Confidence::Must, prov);
 
-        let result = graph.find_k_shortest_paths(n1, n3, 10);
-        assert!(!result.unreachable);
-        assert_eq!(result.paths.len(), 1);
-        assert_eq!(result.paths[0], vec![n1, n2, n3]);
+        let rp = graph.find_shortest_path(n1, n3).unwrap();
+        assert_eq!(rp.base, vec![n1, n2, n3]);
     }
 
     #[test]
-    fn test_k_shortest_paths_multiple_routes() {
+    fn test_find_shortest_path_prefers_direct() {
         let graph = Graph::new();
 
         let a = graph.create_node("function", "a");
@@ -1040,17 +1197,12 @@ mod tests {
         graph.create_edge(d, e, Relation::Calls, Confidence::Must, prov.clone());
         graph.create_edge(a, e, Relation::Calls, Confidence::Must, prov);
 
-        let result = graph.find_k_shortest_paths(a, e, 10);
-        assert!(!result.unreachable);
-        assert_eq!(result.paths.len(), 3);
-
-        assert_eq!(result.paths[0].len(), 2);
-        assert!(result.paths[1].len() >= 3);
-        assert!(result.paths[2].len() >= 3);
+        let rp = graph.find_shortest_path(a, e).unwrap();
+        assert_eq!(rp.length(), 1);
     }
 
     #[test]
-    fn test_k_shortest_paths_path_names() {
+    fn test_find_shortest_path_names() {
         let graph = Graph::new();
 
         let n1 = graph.create_node("function", "main");
@@ -1061,9 +1213,78 @@ mod tests {
         graph.create_edge(n1, n2, Relation::Calls, Confidence::Must, prov.clone());
         graph.create_edge(n2, n3, Relation::Calls, Confidence::Must, prov);
 
-        let result = graph.find_k_shortest_paths(n1, n3, 10);
-        let names = result.path_names(&graph);
-        assert_eq!(names.len(), 1);
-        assert_eq!(names[0], vec!["main".to_string(), "helper".to_string(), "compute".to_string()]);
+        let rp = graph.find_shortest_path(n1, n3).unwrap();
+        let names: Vec<String> = rp.base.iter()
+            .filter_map(|&id| graph.get_node(id).map(|n| n.name.clone()))
+            .collect();
+        assert_eq!(names, vec!["main".to_string(), "helper".to_string(), "compute".to_string()]);
+    }
+
+    #[test]
+    fn test_cycle_detection() {
+        let graph = Graph::new();
+
+        let a = graph.create_node("function", "a");
+        let b = graph.create_node("function", "b");
+        let c = graph.create_node("function", "c");
+        let d = graph.create_node("function", "d");
+
+        let prov = Provenance::new("test", "1.0", "test");
+        graph.create_edge(a, b, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(b, c, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(c, b, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(c, d, Relation::Calls, Confidence::Must, prov);
+
+        let rp = graph.find_shortest_path(a, d).unwrap();
+        assert_eq!(rp.base, vec![a, b, c, d]);
+        assert!(!rp.cycles.is_empty(), "Should detect cycle at b or c");
+
+        let cycles_through_b: Vec<_> = rp.cycles_through(b);
+        assert!(!cycles_through_b.is_empty(), "Should find cycle through b");
+    }
+
+    #[test]
+    fn test_rich_path_with_node_visits() {
+        let graph = Graph::new();
+
+        let a = graph.create_node("function", "a");
+        let b = graph.create_node("function", "b");
+        let c = graph.create_node("function", "c");
+        let d = graph.create_node("function", "d");
+
+        let prov = Provenance::new("test", "1.0", "test");
+        graph.create_edge(a, b, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(b, c, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(c, b, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(c, d, Relation::Calls, Confidence::Must, prov);
+
+        let rp = graph.find_shortest_path(a, d).unwrap();
+
+        assert_eq!(rp.node_visits_in_base(b), 1);
+
+        let extended = rp.with_node_visits(&[(b, 3)]);
+        assert!(extended.is_some());
+        let ext = extended.unwrap();
+        let b_count = ext.iter().filter(|&&n| n == b).count();
+        assert!(b_count >= 3, "Extended path should visit b at least 3 times, got {}", b_count);
+    }
+
+    #[test]
+    fn test_rich_path_format() {
+        let graph = Graph::new();
+
+        let a = graph.create_node("function", "a");
+        let b = graph.create_node("function", "b");
+        let c = graph.create_node("function", "c");
+
+        let prov = Provenance::new("test", "1.0", "test");
+        graph.create_edge(a, b, Relation::Calls, Confidence::Must, prov.clone());
+        graph.create_edge(b, c, Relation::Calls, Confidence::Must, prov);
+
+        let rp = graph.find_shortest_path(a, c).unwrap();
+
+        let short = rp.format_short(&graph);
+        assert!(short.contains("a"), "format_short should contain 'a', got: {}", short);
+        assert!(short.contains("c"), "format_short should contain 'c', got: {}", short);
     }
 }

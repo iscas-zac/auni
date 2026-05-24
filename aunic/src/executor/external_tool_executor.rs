@@ -5,6 +5,132 @@ use crate::executor::{
     TaskContext, CheckResult, DataDescriptor, DataType,
     build_provenance,
 };
+use crate::orchestrator::{FragmentNode, FragmentEdge};
+
+fn expand_env_vars(s: &str) -> String {
+    let mut result = s.to_string();
+    if let Ok(prefix) = std::env::var("CONDA_PREFIX") {
+        result = result.replace("$CONDA_PREFIX", &prefix);
+    }
+    if let Ok(root) = std::env::var("AUNI_PROJECT_ROOT") {
+        result = result.replace("$AUNI_PROJECT_ROOT", &root);
+    }
+    result
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum OutputFormat {
+    Raw,
+    GraphFragments,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct WorkerGraphOutput {
+    nodes: Vec<WorkerNode>,
+    edges: Vec<WorkerEdge>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct WorkerNode {
+    id: String,
+    #[serde(rename = "type")]
+    node_type: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    return_type: Option<String>,
+    #[serde(default)]
+    class: Option<String>,
+    #[serde(default)]
+    source_file: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct WorkerEdge {
+    from: String,
+    to: String,
+    relation: String,
+    confidence: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ToolVersionInfo {
+    pub worker_version: Option<String>,
+    pub libclang_version: Option<String>,
+    #[serde(flatten)]
+    pub extra: HashMap<String, String>,
+}
+
+impl ToolVersionInfo {
+    fn fingerprint(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(ref v) = self.worker_version {
+            parts.push(format!("worker={}", v));
+        }
+        if let Some(ref v) = self.libclang_version {
+            parts.push(format!("libclang={}", v));
+        }
+        let mut extras: Vec<_> = self.extra.iter().collect();
+        extras.sort_by_key(|(k, _)| *k);
+        for (k, v) in extras {
+            parts.push(format!("{}={}", k, v));
+        }
+        parts.join(",")
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct CacheFingerprint {
+    source_hash: String,
+    tool_version_fingerprint: String,
+    args_hash: String,
+}
+
+impl CacheFingerprint {
+    fn compute(
+        source_path: &str,
+        tool_version: &Option<ToolVersionInfo>,
+        args: &[String],
+    ) -> Self {
+        use std::hash::{Hash, Hasher};
+        let source_hash = file_content_hash(source_path)
+            .unwrap_or_else(|| format!("missing:{}", source_path));
+
+        let tool_version_fingerprint = tool_version
+            .as_ref()
+            .map(|v| v.fingerprint())
+            .unwrap_or_default();
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for arg in args {
+            arg.hash(&mut hasher);
+        }
+        let args_hash = format!("{:016x}", hasher.finish());
+
+        Self {
+            source_hash,
+            tool_version_fingerprint,
+            args_hash,
+        }
+    }
+
+    fn to_key(&self) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.source_hash.hash(&mut hasher);
+        self.tool_version_fingerprint.hash(&mut hasher);
+        self.args_hash.hash(&mut hasher);
+        format!("{:016x}", hasher.finish())
+    }
+}
+
+fn file_content_hash(path: &str) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let content = std::fs::read(path).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    content.hash(&mut hasher);
+    Some(format!("{:016x}", hasher.finish()))
+}
 
 pub struct ExternalToolExecutor {
     descriptor: ExecutorDescriptor,
@@ -12,18 +138,9 @@ pub struct ExternalToolExecutor {
     executable: String,
     args: Vec<String>,
     working_directory: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum ExternalToolState {
-    Uninitialized,
-    Ready,
-    Spawning,
-    WaitingForConnection,
-    WaitingForResponse,
-    Yielded { yield_reason: String },
-    Completed,
-    Failed { error: String },
+    output_format: OutputFormat,
+    tool_version: Option<ToolVersionInfo>,
+    cache: HashMap<String, String>,
 }
 
 impl ExternalToolExecutor {
@@ -46,6 +163,9 @@ impl ExternalToolExecutor {
             executable: String::new(),
             args: Vec::new(),
             working_directory: String::new(),
+            output_format: OutputFormat::Raw,
+            tool_version: None,
+            cache: HashMap::new(),
         }
     }
 
@@ -73,6 +193,74 @@ impl ExternalToolExecutor {
         self.descriptor.outputs = outputs;
         self
     }
+
+    pub fn with_output_format(mut self, format: OutputFormat) -> Self {
+        self.output_format = format;
+        self
+    }
+
+    fn probe_tool_version(executable: &str) -> Option<ToolVersionInfo> {
+        let output = std::process::Command::new(executable)
+            .arg("--version")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .ok()?;
+
+        if !output.status.success() {
+            return None;
+        }
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        serde_json::from_str(stdout.trim()).ok()
+    }
+
+    fn parse_graph_fragments(json_str: &str, trace_id: &str) -> Result<(Vec<FragmentNode>, Vec<FragmentEdge>), String> {
+        let output: WorkerGraphOutput = serde_json::from_str(json_str)
+            .map_err(|e| format!("Failed to parse graph JSON: {}", e))?;
+
+        let mut nodes = Vec::new();
+        let mut edges = Vec::new();
+
+        for wn in &output.nodes {
+            let mut attrs = HashMap::new();
+            attrs.insert("tool".to_string(), "external".to_string());
+            if let Some(ref name) = wn.name {
+                attrs.insert("name".to_string(), name.clone());
+            }
+            if let Some(ref rt) = wn.return_type {
+                attrs.insert("return_type".to_string(), rt.clone());
+            }
+            if let Some(ref cls) = wn.class {
+                attrs.insert("class".to_string(), cls.clone());
+            }
+            if let Some(ref sf) = wn.source_file {
+                attrs.insert("source_file".to_string(), sf.clone());
+            }
+
+            nodes.push(FragmentNode {
+                id: wn.id.clone(),
+                node_type: wn.node_type.clone(),
+                attributes: attrs,
+            });
+        }
+
+        for we in &output.edges {
+            let mut attrs = HashMap::new();
+            attrs.insert("tool".to_string(), "external".to_string());
+            attrs.insert("trace_id".to_string(), trace_id.to_string());
+
+            edges.push(FragmentEdge {
+                from: we.from.clone(),
+                to: we.to.clone(),
+                relation: we.relation.clone(),
+                confidence: we.confidence.clone(),
+                attributes: attrs,
+            });
+        }
+
+        Ok((nodes, edges))
+    }
 }
 
 impl Executor for ExternalToolExecutor {
@@ -84,13 +272,38 @@ impl Executor for ExternalToolExecutor {
         &self.state
     }
 
-    fn check(&mut self, _context: &TaskContext) -> CheckResult {
+    fn check(&mut self, context: &TaskContext) -> CheckResult {
         self.state = ExecutorState::CheckingCache;
+
+        if self.output_format == OutputFormat::GraphFragments && !context.task_config.source.is_empty() {
+            let executable = expand_env_vars(&self.executable);
+            if self.tool_version.is_none() {
+                self.tool_version = Self::probe_tool_version(&executable);
+            }
+
+            let fp = CacheFingerprint::compute(
+                &context.task_config.source,
+                &self.tool_version,
+                &self.args,
+            );
+            let key = fp.to_key();
+
+            if let Some(cached_key) = self.cache.get(&context.task_id) {
+                if *cached_key == key {
+                    self.state = ExecutorState::Ready;
+                    return CheckResult::CacheHit;
+                }
+            }
+        }
+
         self.state = ExecutorState::Ready;
         CheckResult::CacheMiss
     }
 
     fn execute(&mut self, context: TaskContext) -> Result<ExecutorOutput, String> {
+        let _timer = crate::perf::ScopeTimer::new(format!(
+            "external_execute({})", context.task_config.name
+        ));
         self.state = ExecutorState::Running;
 
         if self.executable.is_empty() {
@@ -101,15 +314,28 @@ impl Executor for ExternalToolExecutor {
             ));
         }
 
-        let mut command = std::process::Command::new(&self.executable);
+        let executable = expand_env_vars(&self.executable);
+
+        if self.tool_version.is_none() && self.output_format == OutputFormat::GraphFragments {
+            self.tool_version = Self::probe_tool_version(&executable);
+        }
+
+        let mut command = std::process::Command::new(&executable);
+        for arg in &self.args {
+            let expanded = expand_env_vars(arg);
+            command.arg(expanded);
+        }
         command
-            .args(&self.args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
 
         if !self.working_directory.is_empty() {
             command.current_dir(&self.working_directory);
+        }
+
+        if !context.task_config.source.is_empty() {
+            command.arg(&context.task_config.source);
         }
 
         for (key, value) in &context.task_config.params {
@@ -120,8 +346,57 @@ impl Executor for ExternalToolExecutor {
 
         match command.output() {
             Ok(output) => {
-                if output.status.success() {
-                    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+                if !output.status.success() {
+                    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                    self.state = ExecutorState::Failed(stderr.clone());
+                    return Ok(ExecutorOutput::failure(&context.task_config.name, &stderr));
+                }
+
+                let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+
+                if self.output_format == OutputFormat::GraphFragments {
+                    match Self::parse_graph_fragments(&stdout, &context.task_id) {
+                        Ok((nodes, edges)) => {
+                            let (nodes_added, edges_added) = context.blackboard.merge_fragment(
+                                &context.task_id,
+                                nodes,
+                                edges,
+                            );
+
+                            if !context.task_config.source.is_empty() {
+                                let fp = CacheFingerprint::compute(
+                                    &context.task_config.source,
+                                    &self.tool_version,
+                                    &self.args,
+                                );
+                                self.cache.insert(context.task_id.clone(), fp.to_key());
+                            }
+
+                            let mut prov = build_provenance(
+                                &self.descriptor.name,
+                                &self.descriptor.version,
+                                &self.descriptor.executor_type,
+                                &command_str,
+                                Some(std::path::Path::new(&context.task_config.source)),
+                                &context.dependency_provenances,
+                            );
+
+                            if let Some(ref tv) = self.tool_version {
+                                prov = prov.with_tool_dependencies(
+                                    serde_json::to_string(tv).unwrap_or_default()
+                                );
+                            }
+
+                            self.state = ExecutorState::Completed;
+                            Ok(ExecutorOutput::success(&context.task_config.name, nodes_added, edges_added)
+                                .with_provenance(prov))
+                        }
+                        Err(e) => {
+                            self.state = ExecutorState::Failed(e.clone());
+                            Ok(ExecutorOutput::failure(&context.task_config.name, &e))
+                        }
+                    }
+                } else {
                     let mut artifacts = HashMap::new();
                     artifacts.insert("stdout".to_string(), stdout);
 
@@ -147,10 +422,6 @@ impl Executor for ExternalToolExecutor {
                         artifacts,
                         provenance: Some(prov),
                     })
-                } else {
-                    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-                    self.state = ExecutorState::Failed(stderr.clone());
-                    Ok(ExecutorOutput::failure(&context.task_config.name, &stderr))
                 }
             }
             Err(e) => {
@@ -165,6 +436,8 @@ impl Executor for ExternalToolExecutor {
 
     fn reset(&mut self) {
         self.state = ExecutorState::Ready;
+        self.cache.clear();
+        self.tool_version = None;
     }
 
     fn set_incremental(&mut self, incremental: bool) {

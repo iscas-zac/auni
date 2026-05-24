@@ -6,6 +6,7 @@ version = "0.1.0"
 
 [tasks]
 build-rust = "cargo build --manifest-path aunic/Cargo.toml"
+build-clang-worker = { cmd = "bash build.sh", cwd = "auni-clang" }
 build-java = "mvn -f java-lib/pom.xml package"
 build-auni-java = { cmd = "gradle build", cwd = "auni-java" }
 fat-auni-java = { cmd = "gradle fatJar", cwd = "auni-java" }
@@ -23,3 +24,7 @@ libprotobuf = ">=6.33.5,<7"
 grpcio-tools = ">=1.78.1,<2"
 grpcio = ">=1.78.1,<2"
 gradle = "*"
+libclang = ">=22.1.6,<23"
+clang = ">=22.1.6,<23"
+llvmdev = ">=22.1.6,<23"
+clangdev = ">=22.1.6,<23"

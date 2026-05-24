@@ -322,6 +322,7 @@ pub fn run_dag(
     blackboard: Arc<GlobalBlackboard>,
     task_configs: HashMap<String, Vec<ExecutorTaskConfig>>,
 ) -> Result<Vec<ExecutorOutput>, String> {
+    let _timer = crate::perf::ScopeTimer::new("run_dag");
     let dag = ExecutionDag::build(registry)?;
 
     let mut all_outputs = Vec::new();
@@ -444,6 +445,8 @@ pub fn run_dag(
         }
     }
 
+    blackboard.graph().log_stats("after_run_dag");
+    crate::perf::log_memory("after_run_dag");
     Ok(all_outputs)
 }
 
@@ -565,11 +568,19 @@ pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegis
                     .and_then(|v| v.as_array())
                     .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
                     .unwrap_or_default();
+                let output_format = exec_config.other.get("output_format")
+                    .and_then(|v| v.as_str())
+                    .map(|s| match s {
+                        "graph_fragments" => external_tool_executor::OutputFormat::GraphFragments,
+                        _ => external_tool_executor::OutputFormat::Raw,
+                    })
+                    .unwrap_or(external_tool_executor::OutputFormat::Raw);
                 Box::new(
                     ExternalToolExecutor::new(&exec_config.name, &exec_config.version)
                         .with_executable(&executable)
                         .with_args(args)
-                        .with_working_directory(&exec_config.working_directory),
+                        .with_working_directory(&exec_config.working_directory)
+                        .with_output_format(output_format),
                 )
             }
             _ => return Err(format!("Unknown executor type: '{}'", exec_config.executor_type)),

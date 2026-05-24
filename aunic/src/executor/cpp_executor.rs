@@ -104,6 +104,9 @@ impl Executor for CppExecutor {
     }
 
     fn execute(&mut self, context: TaskContext) -> Result<ExecutorOutput, String> {
+        let _timer = crate::perf::ScopeTimer::new(format!(
+            "cpp_execute({})", context.task_config.name
+        ));
         self.state = ExecutorState::Running;
 
         let source_path = Self::resolve_source_path(

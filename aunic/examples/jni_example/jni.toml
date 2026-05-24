@@ -1,25 +1,30 @@
-[executors.c_cpp_analyzer]
-name = "c_cpp_analyzer"
+[executors.c_clang_analyzer]
+name = "c_clang_analyzer"
 version = "0.1.0"
-type = "cpp"
+type = "external"
 incremental = true
+executable = "$AUNI_PROJECT_ROOT/auni-clang/build/auni-clang-worker"
+output_format = "graph_fragments"
+args = [
+    "-I", "$CONDA_PREFIX/lib/clang/22/include",
+    "-I", "$CONDA_PREFIX/lib/jvm/include",
+    "-I", "$CONDA_PREFIX/lib/jvm/include/linux",
+]
 
-[executors.c_cpp_analyzer.inputs]
+[executors.c_clang_analyzer.inputs]
 source = { name = "source", type = { SourceCode = { languages = ["c", "cpp"] } } }
 
-[executors.c_cpp_analyzer.outputs]
-nodes = { name = "nodes", type = { GraphNodes = { node_types = ["function", "class", "variable"] } } }
-edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "contains"] } } }
+[executors.c_clang_analyzer.outputs]
+nodes = { name = "nodes", type = { GraphNodes = { node_types = ["function", "method"] } } }
+edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to"] } } }
 
-[[executors.c_cpp_analyzer.tasks]]
+[[executors.c_clang_analyzer.tasks]]
 name = "parse-nativecalc"
 source = "examples/jni_example/c-src/nativecalc.c"
-language = "c"
 
-[[executors.c_cpp_analyzer.tasks]]
+[[executors.c_clang_analyzer.tasks]]
 name = "parse-helper"
 source = "examples/jni_example/c-src/helper.cpp"
-language = "cpp"
 
 [executors.java_analyzer]
 name = "java_analyzer"
@@ -52,7 +57,7 @@ incremental = true
 
 [executors.jni_linker.inputs]
 methods = { name = "methods", type = { GraphNodes = { node_types = ["method"] } }, from = "java_analyzer" }
-functions = { name = "functions", type = { GraphNodes = { node_types = ["function"] } }, from = "c_cpp_analyzer" }
+functions = { name = "functions", type = { GraphNodes = { node_types = ["function"] } }, from = "c_clang_analyzer" }
 
 [executors.jni_linker.outputs]
 jni_edges = { name = "jni_edges", type = { GraphEdges = { relations = ["calls"] } } }

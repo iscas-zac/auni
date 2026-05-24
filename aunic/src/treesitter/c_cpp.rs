@@ -96,6 +96,9 @@ impl CppSourceAnalyzer {
         source_code: &str,
         trace_id: &str,
     ) -> Result<(Vec<FragmentNode>, Vec<FragmentEdge>), String> {
+        let _timer = crate::perf::ScopeTimer::new(format!(
+            "parse_c_to_fragments({}B)", source_code.len()
+        ));
         let tree = self.c_parser
             .parse(source_code, None)
             .ok_or_else(|| "Failed to parse C source code".to_string())?;
@@ -114,6 +117,9 @@ impl CppSourceAnalyzer {
         source_code: &str,
         trace_id: &str,
     ) -> Result<(Vec<FragmentNode>, Vec<FragmentEdge>), String> {
+        let _timer = crate::perf::ScopeTimer::new(format!(
+            "parse_cpp_to_fragments({}B)", source_code.len()
+        ));
         let tree = self.cpp_parser
             .parse(source_code, None)
             .ok_or_else(|| "Failed to parse C++ source code".to_string())?;

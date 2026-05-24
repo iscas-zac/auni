@@ -353,6 +353,9 @@ impl JavaSourceAnalyzer {
         source_code: &str,
         trace_id: &str,
     ) -> Result<(Vec<FragmentNode>, Vec<FragmentEdge>), String> {
+        let _timer = crate::perf::ScopeTimer::new(format!(
+            "parse_java_to_fragments({}B)", source_code.len()
+        ));
         let tree = self.parser
             .parse(source_code, None)
             .ok_or_else(|| "Failed to parse Java source code".to_string())?;
