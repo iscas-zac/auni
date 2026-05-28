@@ -19,7 +19,7 @@ impl JavaCfgBuilder {
         Self { parser }
     }
 
-    pub fn build_cfg(&mut self, source: &str, file_id: FileId) -> Result<Vec<FunctionCfg>, String> {
+    pub fn build_cfg(&mut self, source: &str, file_id: FileId, source_file: Option<&str>) -> Result<Vec<FunctionCfg>, String> {
         let tree = self.parser
             .parse(source, None)
             .ok_or_else(|| "Failed to parse Java source code".to_string())?;
@@ -28,7 +28,7 @@ impl JavaCfgBuilder {
         let mut results = Vec::new();
         let root = tree.root_node();
 
-        Self::collect_method_cfgs(root, source, file_id, &mut ctx, &mut results);
+        Self::collect_method_cfgs(root, source, file_id, &mut ctx, &mut results, source_file);
 
         Ok(results)
     }
@@ -39,9 +39,10 @@ impl JavaCfgBuilder {
         file_id: FileId,
         ctx: &mut CfgBuilderContext,
         results: &mut Vec<FunctionCfg>,
+        source_file: Option<&str>,
     ) {
         if node.kind() == "method_declaration" {
-            if let Some(cfg) = Self::build_method_cfg(node, source, file_id, ctx) {
+            if let Some(cfg) = Self::build_method_cfg(node, source, file_id, ctx, source_file) {
                 results.push(cfg);
             }
             return;
@@ -49,7 +50,7 @@ impl JavaCfgBuilder {
 
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            Self::collect_method_cfgs(child, source, file_id, ctx, results);
+            Self::collect_method_cfgs(child, source, file_id, ctx, results, source_file);
         }
     }
 
@@ -58,6 +59,7 @@ impl JavaCfgBuilder {
         source: &str,
         file_id: FileId,
         ctx: &mut CfgBuilderContext,
+        source_file: Option<&str>,
     ) -> Option<FunctionCfg> {
         let method_name = Self::extract_method_name(node, source)?;
         let method_sig = Self::build_method_signature(node, source, &method_name);
@@ -93,6 +95,7 @@ impl JavaCfgBuilder {
             entry_bb: entry_bb_id,
             blocks,
             location: Some(func_location),
+            source_file: source_file.map(|s| s.to_string()),
         })
     }
 

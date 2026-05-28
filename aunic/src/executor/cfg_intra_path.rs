@@ -35,7 +35,7 @@
 
 use std::collections::HashSet;
 
-use crate::graph::{Graph, NodeId, Relation};
+use crate::graph::{Graph, NodeId, NodeType, Relation};
 
 /// 单条指令的详细信息
 ///
@@ -62,6 +62,7 @@ pub struct InstructionInfo {
     pub id: String,
     pub kind: String,
     pub text: String,
+    pub file: Option<String>,
     pub start_line: Option<u32>,
     pub start_column: Option<u32>,
     pub start_offset: Option<usize>,
@@ -137,6 +138,7 @@ impl CfgIntraPath {
     /// ]
     /// ```
     pub fn collect_bb_instruction_details(&self, graph: &Graph, bb_id: NodeId) -> Vec<InstructionInfo> {
+        let bb_source_file = Self::resolve_source_file(graph, bb_id);
         let mut details = Vec::new();
         for edge in graph.outgoing_edges(bb_id) {
             if edge.relation == Relation::Contains {
@@ -147,10 +149,13 @@ impl CfgIntraPath {
                         let text = node.attributes.get("text").cloned().unwrap_or_else(|| {
                             node.name.clone()
                         });
+                        let file = node.attributes.get("source_file").cloned()
+                            .or_else(|| bb_source_file.clone());
                         details.push(InstructionInfo {
                             id: node.name.clone(),
                             kind,
                             text,
+                            file,
                             start_line: loc.map(|l| l.range.start.line),
                             start_column: loc.map(|l| l.range.start.column),
                             start_offset: loc.map(|l| l.range.start.offset),
@@ -163,6 +168,26 @@ impl CfgIntraPath {
             }
         }
         details
+    }
+
+    fn resolve_source_file(graph: &Graph, bb_id: NodeId) -> Option<String> {
+        if let Some(bb_node) = graph.get_node(bb_id) {
+            if let Some(sf) = bb_node.attributes.get("source_file") {
+                return Some(sf.clone());
+            }
+            if let Some(func_sig) = bb_node.attributes.get("function") {
+                let func_type = NodeType::new("function");
+                let method_type = NodeType::new("method");
+                for node in graph.find_nodes_by_name(func_sig) {
+                    if node.node_type == func_type || node.node_type == method_type {
+                        if let Some(sf) = node.attributes.get("source_file") {
+                            return Some(sf.clone());
+                        }
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// 获取一个 BB 的控制流后继 BB 列表

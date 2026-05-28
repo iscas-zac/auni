@@ -66,6 +66,7 @@ pub struct FunctionCfg {
     pub entry_bb: String,
     pub blocks: HashMap<String, BasicBlock>,
     pub location: Option<FilePosition>,
+    pub source_file: Option<String>,
 }
 
 impl FunctionCfg {
@@ -81,6 +82,9 @@ impl FunctionCfg {
                 a.insert("tool".to_string(), tool.to_string());
                 a.insert("function".to_string(), self.function_signature.clone());
                 a.insert("entry_bb".to_string(), self.entry_bb.clone());
+                if let Some(ref sf) = self.source_file {
+                    a.insert("source_file".to_string(), sf.clone());
+                }
                 a
             },
         });
@@ -102,6 +106,9 @@ impl FunctionCfg {
             bb_attrs.insert("tool".to_string(), tool.to_string());
             bb_attrs.insert("function".to_string(), self.function_signature.clone());
             bb_attrs.insert("label".to_string(), bb.label.clone());
+            if let Some(ref sf) = self.source_file {
+                bb_attrs.insert("source_file".to_string(), sf.clone());
+            }
 
             nodes.push(FragmentNode {
                 id: bb_id.clone(),
@@ -133,6 +140,9 @@ impl FunctionCfg {
                     instr_attrs.insert("end_line".to_string(), loc.range.end.line.to_string());
                     instr_attrs.insert("end_column".to_string(), loc.range.end.column.to_string());
                     instr_attrs.insert("end_offset".to_string(), loc.range.end.offset.to_string());
+                }
+                if let Some(ref sf) = self.source_file {
+                    instr_attrs.insert("source_file".to_string(), sf.clone());
                 }
 
                 nodes.push(FragmentNode {

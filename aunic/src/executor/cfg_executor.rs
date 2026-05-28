@@ -119,11 +119,12 @@ impl Executor for CfgExecutor {
 
         let trace_id = &context.task_id;
         let command = format!("build-cfg {}: {}", language, source_path.display());
+        let source_file_str = source_path.to_str();
 
         let cfgs = match language.as_str() {
-            "c" => self.c_builder.build_cfg_from_c(&source_content, crate::location::FileId(0)),
-            "cpp" | "c++" => self.c_builder.build_cfg_from_cpp(&source_content, crate::location::FileId(0)),
-            "java" => self.java_builder.build_cfg(&source_content, crate::location::FileId(0)),
+            "c" => self.c_builder.build_cfg_from_c(&source_content, crate::location::FileId(0), source_file_str),
+            "cpp" | "c++" => self.c_builder.build_cfg_from_cpp(&source_content, crate::location::FileId(0), source_file_str),
+            "java" => self.java_builder.build_cfg(&source_content, crate::location::FileId(0), source_file_str),
             _ => Err(format!("CfgExecutor does not support language '{}'", language)),
         };
 

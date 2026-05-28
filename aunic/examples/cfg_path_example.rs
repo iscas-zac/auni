@@ -187,6 +187,10 @@ fn main() {
                     println!("      Instructions:");
                     for detail in &path.instruction_details {
                         let short_id = detail.id.split("__").last().unwrap_or(&detail.id);
+                        let file_str = detail.file.as_ref().map(|f| {
+                            let path = std::path::Path::new(f);
+                            path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.clone())
+                        }).unwrap_or_default();
                         let start_str = match (detail.start_line, detail.start_column, detail.start_offset) {
                             (Some(line), Some(col), Some(off)) =>
                                 format!("L{}:C{} (@{})", line + 1, col + 1, off),
@@ -204,7 +208,8 @@ fn main() {
                             let short_text = detail.text.split('(').next().unwrap_or(&detail.text);
                             format!(" -> {}", short_text)
                         };
-                        println!("        {} [{}] {}-{} ({}{})", short_id, detail.kind, start_str, end_str, detail.kind, text_info);
+                        let file_prefix = if file_str.is_empty() { String::new() } else { format!("{}:", file_str) };
+                        println!("        {}{} [{}] {}-{} ({}{})", file_prefix, short_id, detail.kind, start_str, end_str, detail.kind, text_info);
                     }
                 }
             }
@@ -307,6 +312,10 @@ fn main() {
                     println!("      Execution trace (instruction-level):");
                     for detail in &path.instruction_details {
                         let short_id = detail.id.split("__").last().unwrap_or(&detail.id);
+                        let file_str = detail.file.as_ref().map(|f| {
+                            let path = std::path::Path::new(f);
+                            path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.clone())
+                        }).unwrap_or_default();
                         let loc_str = match (detail.start_line, detail.start_column) {
                             (Some(line), Some(col)) => format!("L{}:C{}", line + 1, col + 1),
                             (Some(line), _) => format!("L{}", line + 1),
@@ -324,10 +333,11 @@ fn main() {
                             };
                             format!(" {}", short_text)
                         };
+                        let file_prefix = if file_str.is_empty() { String::new() } else { format!("{}:", file_str) };
                         if loc_str.is_empty() {
-                            println!("        {} {} {} [{}]{}", lang_tag, short_id, detail.kind, detail.kind, text_info);
+                            println!("        {} {}{} {} [{}]{}", lang_tag, file_prefix, short_id, detail.kind, detail.kind, text_info);
                         } else {
-                            println!("        {} {} @ {} [{}]{}", lang_tag, short_id, loc_str, detail.kind, text_info);
+                            println!("        {} {}{} @ {} [{}]{}", lang_tag, file_prefix, short_id, loc_str, detail.kind, text_info);
                         }
                     }
                 }

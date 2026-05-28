@@ -26,7 +26,7 @@ impl CCfgBuilder {
         Self { c_parser, cpp_parser }
     }
 
-    pub fn build_cfg_from_c(&mut self, source: &str, file_id: FileId) -> Result<Vec<FunctionCfg>, String> {
+    pub fn build_cfg_from_c(&mut self, source: &str, file_id: FileId, source_file: Option<&str>) -> Result<Vec<FunctionCfg>, String> {
         let tree = self.c_parser
             .parse(source, None)
             .ok_or_else(|| "Failed to parse C source code".to_string())?;
@@ -39,7 +39,7 @@ impl CCfgBuilder {
         let mut cursor = root.walk();
         for child in root.children(&mut cursor) {
             if child.kind() == "function_definition" {
-                if let Some(cfg) = Self::build_function_cfg(child, source, file_id, &mut ctx, &jni_return_types) {
+                if let Some(cfg) = Self::build_function_cfg(child, source, file_id, &mut ctx, &jni_return_types, source_file) {
                     results.push(cfg);
                 }
             }
@@ -48,7 +48,7 @@ impl CCfgBuilder {
         Ok(results)
     }
 
-    pub fn build_cfg_from_cpp(&mut self, source: &str, file_id: FileId) -> Result<Vec<FunctionCfg>, String> {
+    pub fn build_cfg_from_cpp(&mut self, source: &str, file_id: FileId, source_file: Option<&str>) -> Result<Vec<FunctionCfg>, String> {
         let tree = self.cpp_parser
             .parse(source, None)
             .ok_or_else(|| "Failed to parse C++ source code".to_string())?;
@@ -61,7 +61,7 @@ impl CCfgBuilder {
         let mut cursor = root.walk();
         for child in root.children(&mut cursor) {
             if child.kind() == "function_definition" {
-                if let Some(cfg) = Self::build_function_cfg(child, source, file_id, &mut ctx, &jni_return_types) {
+                if let Some(cfg) = Self::build_function_cfg(child, source, file_id, &mut ctx, &jni_return_types, source_file) {
                     results.push(cfg);
                 }
             }
@@ -76,6 +76,7 @@ impl CCfgBuilder {
         file_id: FileId,
         ctx: &mut CfgBuilderContext,
         _jni_return_types: &HashMap<usize, String>,
+        source_file: Option<&str>,
     ) -> Option<FunctionCfg> {
         let func_name = extract_function_name(node, source)?;
         let func_sig = build_function_signature(node, source, &func_name);
@@ -107,6 +108,7 @@ impl CCfgBuilder {
             entry_bb: entry_bb_id,
             blocks,
             location: Some(func_location),
+            source_file: source_file.map(|s| s.to_string()),
         })
     }
 
