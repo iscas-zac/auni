@@ -15,8 +15,8 @@ args = [
 source = { name = "source", type = { SourceCode = { languages = ["c", "cpp"] } } }
 
 [executors.c_clang_analyzer.outputs]
-nodes = { name = "nodes", type = { GraphNodes = { node_types = ["function", "method"] } } }
-edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to"] } } }
+nodes = { name = "nodes", type = { GraphNodes = { node_types = ["function", "method", "basic_block", "instruction", "cfg_entry"] } } }
+edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to", "contains", "control_flow"] } } }
 
 [[executors.c_clang_analyzer.tasks]]
 name = "parse-nativecalc"
@@ -29,25 +29,28 @@ source = "examples/jni_example/c-src/helper.cpp"
 [executors.java_analyzer]
 name = "java_analyzer"
 version = "0.1.0"
-type = "java"
+type = "external"
 incremental = true
+executable = "java"
+output_format = "graph_fragments"
+args = [
+    "-jar", "$AUNI_PROJECT_ROOT/auni-java/build/libs/auni-java-cfg-worker-0.1.0.jar",
+]
 
 [executors.java_analyzer.inputs]
 source = { name = "source", type = { SourceCode = { languages = ["java"] } } }
 
 [executors.java_analyzer.outputs]
-nodes = { name = "nodes", type = { GraphNodes = { node_types = ["method", "class", "field"] } } }
-edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "contains", "references"] } } }
+nodes = { name = "nodes", type = { GraphNodes = { node_types = ["method", "basic_block", "instruction", "cfg_entry"] } } }
+edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to", "contains", "control_flow"] } } }
 
 [[executors.java_analyzer.tasks]]
 name = "parse-NativeCalculator"
 source = "examples/jni_example/java-src/com/example/jni/NativeCalculator.java"
-language = "java"
 
 [[executors.java_analyzer.tasks]]
 name = "parse-DataProcessor"
 source = "examples/jni_example/java-src/com/example/jni/DataProcessor.java"
-language = "java"
 
 [executors.jni_linker]
 name = "jni_linker"

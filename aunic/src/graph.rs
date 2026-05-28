@@ -1,7 +1,7 @@
 use crate::location::FilePosition;
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -46,6 +46,8 @@ pub struct Node {
     pub name: String,
     pub source_location: Option<FilePosition>,
     pub binary_offset: Option<u64>,
+    #[serde(default)]
+    pub attributes: HashMap<String, String>,
 }
 
 impl Node {
@@ -60,11 +62,17 @@ impl Node {
             name: name.into(),
             source_location: None,
             binary_offset: None,
+            attributes: HashMap::new(),
         }
     }
 
     pub fn with_source_location(mut self, location: FilePosition) -> Self {
         self.source_location = Some(location);
+        self
+    }
+
+    pub fn with_attribute(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.attributes.insert(key.into(), value.into());
         self
     }
 
@@ -644,6 +652,20 @@ impl Graph {
             .unwrap_or_default()
     }
 
+    pub fn successors_by_relation(&self, node_id: NodeId, relation: Relation) -> Vec<NodeId> {
+        self.outgoing
+            .get(&node_id)
+            .map(|adj| {
+                adj.iter()
+                    .filter(|(_, eid)| {
+                        self.edges.get(eid).map(|e| e.relation == relation).unwrap_or(false)
+                    })
+                    .map(|(nid, _)| *nid)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn predecessors(&self, node_id: NodeId) -> Vec<NodeId> {
         self.incoming
             .get(&node_id)
@@ -760,6 +782,10 @@ impl Graph {
     }
 
     pub fn find_path(&self, from: NodeId, to: NodeId) -> Option<Vec<NodeId>> {
+        self.find_path_by_relations(from, to, None)
+    }
+
+    pub fn find_path_by_relations(&self, from: NodeId, to: NodeId, relations: Option<&[Relation]>) -> Option<Vec<NodeId>> {
         use std::collections::VecDeque;
         
         let mut visited = HashSet::new();
@@ -773,7 +799,15 @@ impl Graph {
                 return Some(path);
             }
             
-            for successor in self.successors(current) {
+            let next: Vec<NodeId> = if let Some(rels) = relations {
+                rels.iter()
+                    .flat_map(|rel| self.successors_by_relation(current, rel.clone()))
+                    .collect()
+            } else {
+                self.successors(current)
+            };
+
+            for successor in next {
                 if !visited.contains(&successor) {
                     visited.insert(successor);
                     let mut new_path = path.clone();
@@ -869,12 +903,16 @@ impl Graph {
     }
 
     pub fn find_shortest_path(&self, from: NodeId, to: NodeId) -> Option<RichPath> {
+        self.find_shortest_path_by_relations(from, to, None)
+    }
+
+    pub fn find_shortest_path_by_relations(&self, from: NodeId, to: NodeId, relations: Option<&[Relation]>) -> Option<RichPath> {
         let _timer = crate::perf::ScopeTimer::new(format!(
             "find_shortest_path(nodes={}, edges={})",
             self.node_count(), self.edge_count()
         ));
 
-        let base = self.find_path(from, to)?;
+        let base = self.find_path_by_relations(from, to, relations)?;
         let cycles = self.find_cycles_for_path(&base);
         Some(RichPath {
             base,
@@ -922,7 +960,7 @@ impl Graph {
         results
     }
 
-    fn find_cycles_for_path(&self, base: &Vec<NodeId>) -> Vec<CycleAnchor> {
+    pub fn find_cycles_for_path(&self, base: &Vec<NodeId>) -> Vec<CycleAnchor> {
         let max_cycle_depth = 8;
         let mut anchors = Vec::new();
 

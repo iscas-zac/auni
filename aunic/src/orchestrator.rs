@@ -214,14 +214,26 @@ impl GlobalBlackboard {
                 if let Some(mut node) = self.graph.get_node(existing_id) {
                     if node.node_type.as_str() == "unknown" && fnode.node_type != "unknown" {
                         node.node_type = new_type;
-                        self.graph.update_node(node);
                     }
+                    for (k, v) in &fnode.attributes {
+                        node.attributes.insert(k.clone(), v.clone());
+                    }
+                    self.graph.update_node(node);
                 }
             } else {
                 let node_id = self.graph.create_node(
                     NodeType::new(&fnode.node_type),
                     fnode.id.clone(),
                 );
+                if let Some(mut node) = self.graph.get_node(node_id) {
+                    if let Some(loc) = Self::extract_location_from_attrs(&fnode.attributes) {
+                        node.source_location = Some(loc);
+                    }
+                    for (k, v) in &fnode.attributes {
+                        node.attributes.insert(k.clone(), v.clone());
+                    }
+                    self.graph.update_node(node);
+                }
                 self.node_name_to_id.insert(fnode.id.clone(), node_id);
                 nodes_added += 1;
             }
@@ -273,6 +285,17 @@ impl GlobalBlackboard {
         self.node_name_to_id.get(name).map(|r| *r)
     }
 
+    pub fn node_name_iter(&self) -> dashmap::iter::Iter<String, NodeId> {
+        self.node_name_to_id.iter()
+    }
+
+    pub fn find_nodes_by_prefix(&self, prefix: &str) -> Vec<(String, NodeId)> {
+        self.node_name_to_id.iter()
+            .filter(|entry| entry.key().starts_with(prefix))
+            .map(|entry| (entry.key().clone(), *entry.value()))
+            .collect()
+    }
+
     pub fn find_node_id_by_prefix(&self, prefix: &str) -> Option<NodeId> {
         let mut best: Option<(NodeId, usize)> = None;
         for entry in self.node_name_to_id.iter() {
@@ -300,6 +323,35 @@ impl GlobalBlackboard {
 
     pub fn graph_stats(&self) -> (usize, usize) {
         (self.graph.node_count(), self.graph.edge_count())
+    }
+
+    fn extract_location_from_attrs(attrs: &std::collections::HashMap<String, String>) -> Option<crate::location::FilePosition> {
+        let start_line = attrs.get("start_line")?.parse::<u32>().ok()?;
+        let start_column = attrs.get("start_column")?.parse::<u32>().ok()?;
+        let start_offset = attrs.get("start_offset")
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(0);
+        let end_line = attrs.get("end_line")?.parse::<u32>().ok()?;
+        let end_column = attrs.get("end_column")?.parse::<u32>().ok()?;
+        let end_offset = attrs.get("end_offset")
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(0);
+
+        Some(crate::location::FilePosition {
+            file_id: crate::location::FileId(0),
+            range: crate::location::TextRange {
+                start: crate::location::TextPosition {
+                    line: start_line,
+                    column: start_column,
+                    offset: start_offset,
+                },
+                end: crate::location::TextPosition {
+                    line: end_line,
+                    column: end_column,
+                    offset: end_offset,
+                },
+            },
+        })
     }
 }
 

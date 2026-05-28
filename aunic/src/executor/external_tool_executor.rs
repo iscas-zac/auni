@@ -32,6 +32,24 @@ struct WorkerNode {
     class: Option<String>,
     #[serde(default)]
     source_file: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    function: Option<String>,
+    #[serde(default)]
+    entry_bb: Option<String>,
+    #[serde(default)]
+    start_line: Option<u32>,
+    #[serde(default)]
+    start_column: Option<u32>,
+    #[serde(default)]
+    end_line: Option<u32>,
+    #[serde(default)]
+    end_column: Option<u32>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -40,6 +58,10 @@ struct WorkerEdge {
     to: String,
     relation: String,
     confidence: String,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    condition: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -231,6 +253,33 @@ impl ExternalToolExecutor {
             if let Some(ref sf) = wn.source_file {
                 attrs.insert("source_file".to_string(), sf.clone());
             }
+            if let Some(ref kind) = wn.kind {
+                attrs.insert("kind".to_string(), kind.clone());
+            }
+            if let Some(ref text) = wn.text {
+                attrs.insert("text".to_string(), text.clone());
+            }
+            if let Some(ref label) = wn.label {
+                attrs.insert("label".to_string(), label.clone());
+            }
+            if let Some(ref func) = wn.function {
+                attrs.insert("function".to_string(), func.clone());
+            }
+            if let Some(ref entry_bb) = wn.entry_bb {
+                attrs.insert("entry_bb".to_string(), entry_bb.clone());
+            }
+            if let Some(sl) = wn.start_line {
+                attrs.insert("start_line".to_string(), sl.to_string());
+            }
+            if let Some(sc) = wn.start_column {
+                attrs.insert("start_column".to_string(), sc.to_string());
+            }
+            if let Some(el) = wn.end_line {
+                attrs.insert("end_line".to_string(), el.to_string());
+            }
+            if let Some(ec) = wn.end_column {
+                attrs.insert("end_column".to_string(), ec.to_string());
+            }
 
             nodes.push(FragmentNode {
                 id: wn.id.clone(),
@@ -243,6 +292,12 @@ impl ExternalToolExecutor {
             let mut attrs = HashMap::new();
             attrs.insert("tool".to_string(), "external".to_string());
             attrs.insert("trace_id".to_string(), trace_id.to_string());
+            if let Some(ref branch) = we.branch {
+                attrs.insert("branch".to_string(), branch.clone());
+            }
+            if let Some(ref condition) = we.condition {
+                attrs.insert("condition".to_string(), condition.clone());
+            }
 
             edges.push(FragmentEdge {
                 from: we.from.clone(),

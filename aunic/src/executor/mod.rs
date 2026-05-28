@@ -3,12 +3,19 @@ pub mod cpp_executor;
 pub mod jni_linker_executor;
 pub mod graph_search_executor;
 pub mod external_tool_executor;
+pub mod cfg_executor;
+pub mod cfg_intra_path;
+pub mod cfg_inter_path;
+pub mod cfg_jni_resolver;
+pub mod cfg_path_executor;
 
 pub use java_executor::JavaExecutor;
 pub use cpp_executor::CppExecutor;
 pub use jni_linker_executor::JniLinkerExecutor;
 pub use graph_search_executor::GraphSearchExecutor;
 pub use external_tool_executor::ExternalToolExecutor;
+pub use cfg_executor::CfgExecutor;
+pub use cfg_path_executor::CfgPathExecutor;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -750,6 +757,24 @@ pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegis
                 )
             }
             "graph_search" => Box::new(GraphSearchExecutor::new(&exec_config.name, &exec_config.version)),
+            "cfg" => Box::new(CfgExecutor::new(&exec_config.name, &exec_config.version)),
+            "cfg_path_search" => {
+                let timeout_ms = exec_config.other.get("timeout_ms")
+                    .and_then(|v| v.as_integer())
+                    .unwrap_or(5000) as u64;
+                let max_paths = exec_config.other.get("max_paths")
+                    .and_then(|v| v.as_integer())
+                    .unwrap_or(100) as usize;
+                let max_depth = exec_config.other.get("max_depth")
+                    .and_then(|v| v.as_integer())
+                    .unwrap_or(64) as usize;
+                Box::new(
+                    CfgPathExecutor::new(&exec_config.name, &exec_config.version)
+                        .with_timeout(timeout_ms)
+                        .with_max_paths(max_paths)
+                        .with_max_depth(max_depth),
+                )
+            }
             "external" => {
                 let executable = exec_config.other.get("executable")
                     .and_then(|v| v.as_str())

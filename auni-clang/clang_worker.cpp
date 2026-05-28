@@ -7,12 +7,39 @@
 #include <map>
 #include <fstream>
 #include <sstream>
+#include <algorithm>
 
 #include "clang-c/Index.h"
 
-#define AUNI_CLANG_WORKER_VERSION "0.2.0"
+#define AUNI_CLANG_WORKER_VERSION "0.3.0"
 
-struct FuncInfo {
+struct Location {
+    unsigned line;
+    unsigned column;
+    unsigned offset;
+};
+
+struct InstructionInfo {
+    std::string id;
+    std::string kind;
+    std::string text;
+    Location start;
+    Location end;
+    bool has_location;
+};
+
+struct BasicBlockInfo {
+    std::string id;
+    std::string label;
+    std::vector<InstructionInfo> instructions;
+    std::string terminator_type;
+    std::string terminator_condition;
+    std::string terminator_true_bb;
+    std::string terminator_false_bb;
+    std::string terminator_jump_target;
+};
+
+struct FunctionCfgInfo {
     std::string name;
     std::string signature;
     std::string return_type;
@@ -21,13 +48,119 @@ struct FuncInfo {
     std::string source_file;
     bool is_method;
     std::string class_name;
+    std::string entry_bb;
+    std::vector<BasicBlockInfo> blocks;
 };
 
 struct ParseState {
     std::string main_file;
-    std::vector<FuncInfo> functions;
-    std::string current_func;
-    std::map<std::string, std::vector<std::string>> func_calls;
+    std::vector<FunctionCfgInfo> functions;
+};
+
+class CfgBuilder {
+public:
+    CfgBuilder(const std::string& funcSig)
+        : funcSig_(funcSig), bbCounter_(0), instrCounter_(0) {}
+
+    std::string nextBBId(const std::string& hint) {
+        return funcSig_ + "__BB" + std::to_string(bbCounter_++) + "_" + hint;
+    }
+
+    std::string nextInstrId(const std::string& kind) {
+        return funcSig_ + "__i" + std::to_string(instrCounter_++) + "_" + kind;
+    }
+
+    BasicBlockInfo& currentBB() { return currentBB_; }
+    bool hasCurrentBB() const { return hasCurrentBB_; }
+
+    void startBB(const std::string& hint) {
+        if (hasCurrentBB_ && !currentBB_.instructions.empty()) {
+            if (currentBB_.terminator_type.empty()) {
+                currentBB_.terminator_type = "jump";
+                currentBB_.terminator_jump_target = "";
+            }
+            finishedBlocks_.push_back(std::move(currentBB_));
+        }
+        currentBB_ = BasicBlockInfo();
+        currentBB_.id = nextBBId(hint);
+        currentBB_.label = hint;
+        hasCurrentBB_ = true;
+    }
+
+    void finishCurrentBB() {
+        if (hasCurrentBB_) {
+            finishedBlocks_.push_back(std::move(currentBB_));
+            currentBB_ = BasicBlockInfo();
+            hasCurrentBB_ = false;
+        }
+    }
+
+    void setTerminatorJump(const std::string& target) {
+        currentBB_.terminator_type = "jump";
+        currentBB_.terminator_jump_target = target;
+    }
+
+    void setTerminatorBranch(const std::string& condition,
+                              const std::string& trueBB,
+                              const std::string& falseBB) {
+        currentBB_.terminator_type = "branch";
+        currentBB_.terminator_condition = condition;
+        currentBB_.terminator_true_bb = trueBB;
+        currentBB_.terminator_false_bb = falseBB;
+    }
+
+    void setTerminatorReturn() {
+        currentBB_.terminator_type = "return";
+    }
+
+    void setTerminatorUnreachable() {
+        currentBB_.terminator_type = "unreachable";
+    }
+
+    void addInstruction(const std::string& kind, const std::string& text,
+                        CXSourceRange range) {
+        InstructionInfo instr;
+        instr.id = nextInstrId(kind);
+        instr.kind = kind;
+        instr.text = text;
+
+        CXSourceLocation startLoc = clang_getRangeStart(range);
+        CXSourceLocation endLoc = clang_getRangeEnd(range);
+
+        CXFile startFile, endFile;
+        clang_getExpansionLocation(startLoc, &startFile, &instr.start.line, &instr.start.column, &instr.start.offset);
+        clang_getExpansionLocation(endLoc, &endFile, &instr.end.line, &instr.end.column, &instr.end.offset);
+        instr.has_location = (startFile != nullptr);
+
+        if (instr.start.line > 0) { instr.start.line -= 1; }
+        if (instr.start.column > 0) { instr.start.column -= 1; }
+        if (instr.end.line > 0) { instr.end.line -= 1; }
+        if (instr.end.column > 0) { instr.end.column -= 1; }
+
+        currentBB_.instructions.push_back(std::move(instr));
+    }
+
+    std::vector<BasicBlockInfo> finish() {
+        if (hasCurrentBB_) {
+            if (currentBB_.terminator_type.empty()) {
+                currentBB_.terminator_type = "return";
+            }
+            finishedBlocks_.push_back(std::move(currentBB_));
+            currentBB_ = BasicBlockInfo();
+            hasCurrentBB_ = false;
+        }
+        return std::move(finishedBlocks_);
+    }
+
+    const std::string& funcSig() const { return funcSig_; }
+
+private:
+    std::string funcSig_;
+    size_t bbCounter_;
+    size_t instrCounter_;
+    BasicBlockInfo currentBB_;
+    bool hasCurrentBB_ = false;
+    std::vector<BasicBlockInfo> finishedBlocks_;
 };
 
 static std::string escapeJson(const std::string& s) {
@@ -83,30 +216,745 @@ static bool isInMainFile(CXSourceLocation loc, const std::string& mainFile) {
     return file == mainFile || file.find(mainFile) != std::string::npos;
 }
 
-static CXChildVisitResult visitForCalls(CXCursor cursor, CXCursor parent, CXClientData data) {
-    auto* calls = static_cast<std::vector<std::string>*>(data);
+static std::string cursorText(CXCursor cursor) {
+    CXSourceRange range = clang_getCursorExtent(cursor);
+    CXSourceLocation start = clang_getRangeStart(range);
+    CXSourceLocation end = clang_getRangeEnd(range);
+
+    unsigned startOffset, endOffset;
+    CXFile file;
+    clang_getExpansionLocation(start, &file, nullptr, nullptr, &startOffset);
+    clang_getExpansionLocation(end, nullptr, nullptr, nullptr, &endOffset);
+
+    if (!file || startOffset >= endOffset) return "";
+
+    CXString fileName = clang_getFileName(file);
+    std::string filePath(clang_getCString(fileName));
+    clang_disposeString(fileName);
+
+    std::ifstream ifs(filePath, std::ios::binary);
+    if (!ifs.is_open()) return "";
+
+    ifs.seekg(startOffset);
+    size_t len = endOffset - startOffset;
+    std::string text(len, '\0');
+    ifs.read(&text[0], len);
+
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ' || text.back() == '\t')) {
+        text.pop_back();
+    }
+    return text;
+}
+
+static std::string getCallTargetName(CXCursor callExpr) {
+    CXCursor referenced = clang_getCursorReferenced(callExpr);
+    if (clang_isInvalid(referenced.kind) == 0) {
+        std::string name = getCursorSpelling(referenced);
+        if (!name.empty()) {
+            CXCursorKind refKind = clang_getCursorKind(referenced);
+            if (refKind == CXCursor_CXXMethod || refKind == CXCursor_Constructor || refKind == CXCursor_Destructor) {
+                CXCursor parentClass = clang_getCursorSemanticParent(referenced);
+                std::string className = getCursorSpelling(parentClass);
+                if (!className.empty()) {
+                    name = className + "::" + name;
+                }
+            }
+            CXType funcType = clang_getCursorType(referenced);
+            int numArgs = clang_getNumArgTypes(funcType);
+            std::string sig = name + "(";
+            for (int i = 0; i < numArgs; ++i) {
+                if (i > 0) sig += ",";
+                CXType argType = clang_getArgType(funcType, i);
+                sig += getTypeSpelling(argType);
+            }
+            sig += ")";
+            CXType retType = clang_getCursorResultType(referenced);
+            if (retType.kind != CXType_Invalid) {
+                sig += ":" + getTypeSpelling(retType);
+            }
+            return sig;
+        }
+    }
+    return getCursorSpelling(callExpr);
+}
+
+struct NestedCallCollector {
+    std::vector<std::pair<std::string, CXSourceRange>> calls;
+    std::set<unsigned long long> visited;
+};
+
+static CXChildVisitResult collectNestedCallsVisitor(CXCursor cursor, CXCursor parent, CXClientData data) {
+    auto* collector = static_cast<NestedCallCollector*>(data);
     CXCursorKind kind = clang_getCursorKind(cursor);
 
     if (kind == CXCursor_CallExpr) {
-        CXCursor referenced = clang_getCursorReferenced(cursor);
-        if (clang_isInvalid(referenced.kind) == 0) {
-            std::string calleeName = getCursorSpelling(referenced);
-            if (!calleeName.empty()) {
-                CXCursorKind refKind = clang_getCursorKind(referenced);
-                if (refKind == CXCursor_CXXMethod || refKind == CXCursor_Constructor || refKind == CXCursor_Destructor) {
-                    CXCursor parentClass = clang_getCursorSemanticParent(referenced);
-                    std::string className = getCursorSpelling(parentClass);
-                    if (!className.empty()) {
-                        calleeName = className + "::" + calleeName;
-                    }
-                }
-                calls->push_back(calleeName);
+        CXSourceLocation loc = clang_getCursorLocation(cursor);
+        unsigned offset;
+        clang_getExpansionLocation(loc, nullptr, nullptr, nullptr, &offset);
+        if (collector->visited.find(offset) == collector->visited.end()) {
+            collector->visited.insert(offset);
+            std::string target = getCallTargetName(cursor);
+            if (!target.empty()) {
+                collector->calls.push_back({target, clang_getCursorExtent(cursor)});
             }
         }
     }
 
-    clang_visitChildren(cursor, visitForCalls, data);
+    clang_visitChildren(cursor, collectNestedCallsVisitor, data);
     return CXChildVisit_Continue;
+}
+
+static std::vector<std::pair<std::string, CXSourceRange>> extractNestedCalls(CXCursor cursor) {
+    NestedCallCollector collector;
+    clang_visitChildren(cursor, collectNestedCallsVisitor, &collector);
+    return collector.calls;
+}
+
+struct CallCollector {
+    std::vector<std::string> calls;
+};
+
+static CXChildVisitResult collectCallsVisitor(CXCursor cursor, CXCursor parent, CXClientData data) {
+    auto* collector = static_cast<CallCollector*>(data);
+    CXCursorKind kind = clang_getCursorKind(cursor);
+
+    if (kind == CXCursor_CallExpr) {
+        std::string target = getCallTargetName(cursor);
+        if (!target.empty()) {
+            collector->calls.push_back(target);
+        }
+    }
+
+    clang_visitChildren(cursor, collectCallsVisitor, data);
+    return CXChildVisit_Continue;
+}
+
+static CXCursor getChildByKind(CXCursor parent, CXCursorKind targetKind, int skipCount = 0) {
+    struct ChildData {
+        CXCursorKind targetKind;
+        int skipCount;
+        int matchCount;
+        CXCursor result;
+    };
+    ChildData data{targetKind, skipCount, 0, clang_getNullCursor()};
+
+    clang_visitChildren(parent, [](CXCursor cursor, CXCursor, CXClientData d) -> CXChildVisitResult {
+        auto* cd = static_cast<ChildData*>(d);
+        if (clang_getCursorKind(cursor) == cd->targetKind) {
+            if (cd->matchCount == cd->skipCount) {
+                cd->result = cursor;
+                return CXChildVisit_Break;
+            }
+            cd->matchCount++;
+        }
+        return CXChildVisit_Continue;
+    }, &data);
+
+    return data.result;
+}
+
+static CXCursor getIfCondition(CXCursor ifStmt) {
+    return getChildByKind(ifStmt, CXCursor_BinaryOperator, 0);
+}
+
+static CXCursor getIfThenBody(CXCursor ifStmt) {
+    struct IfBodyData {
+        CXCursor condition;
+        CXCursor thenBody;
+        CXCursor elseBody;
+        int compoundCount;
+    };
+    IfBodyData data{clang_getNullCursor(), clang_getNullCursor(), clang_getNullCursor(), 0};
+
+    clang_visitChildren(ifStmt, [](CXCursor cursor, CXCursor, CXClientData d) -> CXChildVisitResult {
+        auto* bd = static_cast<IfBodyData*>(d);
+        CXCursorKind kind = clang_getCursorKind(cursor);
+
+        if (kind == CXCursor_BinaryOperator || kind == CXCursor_UnaryOperator || kind == CXCursor_CallExpr) {
+            if (clang_Cursor_isNull(bd->condition)) {
+                bd->condition = cursor;
+            }
+        } else if (kind == CXCursor_CompoundStmt) {
+            bd->compoundCount++;
+            if (bd->compoundCount == 1) {
+                bd->thenBody = cursor;
+            } else if (bd->compoundCount == 2) {
+                bd->elseBody = cursor;
+            }
+        } else if (kind == CXCursor_ReturnStmt || kind == CXCursor_IfStmt || kind == CXCursor_ForStmt || kind == CXCursor_WhileStmt || kind == CXCursor_DoStmt) {
+            if (clang_Cursor_isNull(bd->thenBody)) {
+                bd->thenBody = cursor;
+            } else if (clang_Cursor_isNull(bd->elseBody)) {
+                bd->elseBody = cursor;
+            }
+        }
+
+        return CXChildVisit_Continue;
+    }, &data);
+
+    return data.thenBody;
+}
+
+static CXCursor getIfElseBody(CXCursor ifStmt) {
+    struct IfElseData {
+        CXCursor elseBody;
+        int compoundCount;
+    };
+    IfElseData data{clang_getNullCursor(), 0};
+
+    clang_visitChildren(ifStmt, [](CXCursor cursor, CXCursor, CXClientData d) -> CXChildVisitResult {
+        auto* ed = static_cast<IfElseData*>(d);
+        CXCursorKind kind = clang_getCursorKind(cursor);
+
+        if (kind == CXCursor_CompoundStmt) {
+            ed->compoundCount++;
+            if (ed->compoundCount == 2) {
+                ed->elseBody = cursor;
+                return CXChildVisit_Break;
+            }
+        } else if (kind == CXCursor_ReturnStmt || kind == CXCursor_IfStmt) {
+            if (ed->compoundCount >= 1) {
+                ed->elseBody = cursor;
+                return CXChildVisit_Break;
+            }
+            ed->compoundCount++;
+        }
+
+        return CXChildVisit_Continue;
+    }, &data);
+
+    return data.elseBody;
+}
+
+static CXCursor getWhileCondition(CXCursor whileStmt) {
+    return getChildByKind(whileStmt, CXCursor_BinaryOperator, 0);
+}
+
+static CXCursor getWhileBody(CXCursor whileStmt) {
+    return getChildByKind(whileStmt, CXCursor_CompoundStmt, 0);
+}
+
+static CXCursor getForBody(CXCursor forStmt) {
+    return getChildByKind(forStmt, CXCursor_CompoundStmt, 0);
+}
+
+static CXCursor getForCondition(CXCursor forStmt) {
+    struct ForCondData {
+        CXCursor condition;
+        bool foundInit;
+    };
+    ForCondData data{clang_getNullCursor(), false};
+
+    clang_visitChildren(forStmt, [](CXCursor cursor, CXCursor, CXClientData d) -> CXChildVisitResult {
+        auto* fd = static_cast<ForCondData*>(d);
+        CXCursorKind kind = clang_getCursorKind(cursor);
+
+        if (kind == CXCursor_DeclStmt || kind == CXCursor_BinaryOperator || kind == CXCursor_UnaryOperator || kind == CXCursor_CallExpr) {
+            if (!fd->foundInit) {
+                fd->foundInit = true;
+                return CXChildVisit_Continue;
+            }
+            if (clang_Cursor_isNull(fd->condition)) {
+                fd->condition = cursor;
+                return CXChildVisit_Break;
+            }
+        }
+
+        return CXChildVisit_Continue;
+    }, &data);
+
+    return data.condition;
+}
+
+static CXCursor getForInit(CXCursor forStmt) {
+    struct ForInitData {
+        CXCursor init;
+    };
+    ForInitData data{clang_getNullCursor()};
+
+    clang_visitChildren(forStmt, [](CXCursor cursor, CXCursor, CXClientData d) -> CXChildVisitResult {
+        auto* fd = static_cast<ForInitData*>(d);
+        CXCursorKind kind = clang_getCursorKind(cursor);
+
+        if (kind == CXCursor_DeclStmt || kind == CXCursor_BinaryOperator || kind == CXCursor_UnaryOperator || kind == CXCursor_CallExpr) {
+            fd->init = cursor;
+            return CXChildVisit_Break;
+        }
+
+        return CXChildVisit_Continue;
+    }, &data);
+
+    return data.init;
+}
+
+static CXCursor getForIncrement(CXCursor forStmt) {
+    struct ForIncrData {
+        CXCursor increment;
+        int exprCount;
+    };
+    ForIncrData data{clang_getNullCursor(), 0};
+
+    clang_visitChildren(forStmt, [](CXCursor cursor, CXCursor, CXClientData d) -> CXChildVisitResult {
+        auto* fd = static_cast<ForIncrData*>(d);
+        CXCursorKind kind = clang_getCursorKind(cursor);
+
+        if (kind == CXCursor_BinaryOperator || kind == CXCursor_UnaryOperator || kind == CXCursor_CallExpr) {
+            fd->exprCount++;
+            if (fd->exprCount == 2) {
+                fd->increment = cursor;
+                return CXChildVisit_Break;
+            }
+        }
+
+        return CXChildVisit_Continue;
+    }, &data);
+
+    return data.increment;
+}
+
+static void buildCfgForStmt(CXCursor stmt, CfgBuilder& builder);
+
+static void buildCfgForCompoundStmt(CXCursor compound, CfgBuilder& builder) {
+    CXCursorKind kind = clang_getCursorKind(compound);
+    if (kind != CXCursor_CompoundStmt && kind != CXCursor_CompoundStmt) return;
+
+    auto visitChildren = [](CXCursor parent, CfgBuilder& b) {
+        struct ChildVisitorData {
+            CfgBuilder* builder;
+        };
+        ChildVisitorData data{&b};
+
+        clang_visitChildren(parent, [](CXCursor cursor, CXCursor, CXClientData d) -> CXChildVisitResult {
+            auto* vd = static_cast<ChildVisitorData*>(d);
+            buildCfgForStmt(cursor, *vd->builder);
+            return CXChildVisit_Continue;
+        }, &data);
+    };
+
+    visitChildren(compound, builder);
+}
+
+static void buildCfgForDeclStmt(CXCursor declStmt, CfgBuilder& builder) {
+    struct DeclData {
+        CfgBuilder* builder;
+        std::vector<std::string> initCalls;
+    };
+    DeclData data{&builder, {}};
+
+    clang_visitChildren(declStmt, [](CXCursor cursor, CXCursor, CXClientData d) -> CXChildVisitResult {
+        auto* dd = static_cast<DeclData*>(d);
+        CXCursorKind kind = clang_getCursorKind(cursor);
+
+        if (kind == CXCursor_VarDecl) {
+            CXCursor initExpr = clang_Cursor_getVarDeclInitializer(cursor);
+            if (!clang_isInvalid(initExpr.kind)) {
+                auto nestedCalls = extractNestedCalls(initExpr);
+                for (auto& [target, range] : nestedCalls) {
+                    dd->builder->addInstruction("call", target, range);
+                    dd->initCalls.push_back(target);
+                }
+            }
+
+            std::string text = cursorText(cursor);
+            CXSourceRange range = clang_getCursorExtent(cursor);
+            dd->builder->addInstruction("assign", text, range);
+        }
+
+        return CXChildVisit_Continue;
+    }, &data);
+}
+
+static void buildCfgForCallExpr(CXCursor callExpr, CfgBuilder& builder) {
+    std::string target = getCallTargetName(callExpr);
+    if (!target.empty()) {
+        auto nestedCalls = extractNestedCalls(callExpr);
+        for (auto& [nestedTarget, range] : nestedCalls) {
+            builder.addInstruction("call", nestedTarget, range);
+        }
+
+        CXSourceRange range = clang_getCursorExtent(callExpr);
+        builder.addInstruction("call", target, range);
+    }
+}
+
+static void buildCfgForExprStmt(CXCursor exprStmt, CfgBuilder& builder) {
+    struct ExprStmtData {
+        CfgBuilder* builder;
+        bool foundCall;
+    };
+    ExprStmtData data{&builder, false};
+
+    clang_visitChildren(exprStmt, [](CXCursor cursor, CXCursor, CXClientData d) -> CXChildVisitResult {
+        auto* dd = static_cast<ExprStmtData*>(d);
+        CXCursorKind kind = clang_getCursorKind(cursor);
+
+        if (kind == CXCursor_CallExpr) {
+            buildCfgForCallExpr(cursor, *dd->builder);
+            dd->foundCall = true;
+        } else if (kind == CXCursor_BinaryOperator || kind == CXCursor_CompoundAssignOperator) {
+            auto nestedCalls = extractNestedCalls(cursor);
+            for (auto& [target, range] : nestedCalls) {
+                dd->builder->addInstruction("call", target, range);
+            }
+            std::string text = cursorText(cursor);
+            CXSourceRange range = clang_getCursorExtent(cursor);
+            dd->builder->addInstruction("assign", text, range);
+            dd->foundCall = true;
+        } else if (kind == CXCursor_UnaryOperator) {
+            auto nestedCalls = extractNestedCalls(cursor);
+            for (auto& [target, range] : nestedCalls) {
+                dd->builder->addInstruction("call", target, range);
+            }
+        }
+
+        return CXChildVisit_Continue;
+    }, &data);
+
+    if (!data.foundCall) {
+        std::string text = cursorText(exprStmt);
+        if (!text.empty()) {
+            CXSourceRange range = clang_getCursorExtent(exprStmt);
+            builder.addInstruction("other", text, range);
+        }
+    }
+}
+
+static void buildCfgForReturnStmt(CXCursor returnStmt, CfgBuilder& builder) {
+    struct ReturnData {
+        CfgBuilder* builder;
+    };
+    ReturnData data{&builder};
+
+    clang_visitChildren(returnStmt, [](CXCursor cursor, CXCursor, CXClientData d) -> CXChildVisitResult {
+        auto* rd = static_cast<ReturnData*>(d);
+        CXCursorKind kind = clang_getCursorKind(cursor);
+
+        if (kind == CXCursor_CallExpr) {
+            buildCfgForCallExpr(cursor, *rd->builder);
+        } else {
+            auto nestedCalls = extractNestedCalls(cursor);
+            for (auto& [target, range] : nestedCalls) {
+                rd->builder->addInstruction("call", target, range);
+            }
+        }
+
+        return CXChildVisit_Continue;
+    }, &data);
+
+    std::string text = cursorText(returnStmt);
+    CXSourceRange range = clang_getCursorExtent(returnStmt);
+    builder.addInstruction("return", text, range);
+    builder.setTerminatorReturn();
+    builder.startBB("after_return");
+}
+
+static void buildCfgForIfStmt(CXCursor ifStmt, CfgBuilder& builder) {
+    CXCursor condition = getIfCondition(ifStmt);
+    CXCursor thenBody = getIfThenBody(ifStmt);
+
+    if (!clang_Cursor_isNull(condition)) {
+        auto condCalls = extractNestedCalls(condition);
+        for (auto& [target, range] : condCalls) {
+            builder.addInstruction("call", target, range);
+        }
+
+        std::string condText = cursorText(condition);
+        CXSourceRange condRange = clang_getCursorExtent(condition);
+        builder.addInstruction("condition", condText, condRange);
+    }
+
+    std::string thenBBId = builder.nextBBId("if_then");
+    std::string elseBBId;
+    std::string mergeBBId = builder.nextBBId("if_merge");
+
+    CXCursor elseBody = getIfElseBody(ifStmt);
+    bool hasElse = !clang_Cursor_isNull(elseBody);
+
+    if (hasElse) {
+        elseBBId = builder.nextBBId("if_else");
+    }
+
+    std::string condText = clang_Cursor_isNull(condition) ? "" : cursorText(condition);
+    if (hasElse) {
+        builder.setTerminatorBranch(condText, thenBBId, elseBBId);
+    } else {
+        builder.setTerminatorBranch(condText, thenBBId, mergeBBId);
+    }
+
+    builder.startBB("if_then");
+    builder.currentBB().id = thenBBId;
+
+    if (!clang_Cursor_isNull(thenBody)) {
+        if (clang_getCursorKind(thenBody) == CXCursor_CompoundStmt) {
+            buildCfgForCompoundStmt(thenBody, builder);
+        } else {
+            buildCfgForStmt(thenBody, builder);
+        }
+    }
+
+    if (builder.currentBB().terminator_type.empty()) {
+        builder.setTerminatorJump(mergeBBId);
+    }
+    builder.startBB("if_then_end");
+
+    if (hasElse) {
+        builder.currentBB().id = elseBBId;
+        if (clang_getCursorKind(elseBody) == CXCursor_CompoundStmt) {
+            buildCfgForCompoundStmt(elseBody, builder);
+        } else {
+            buildCfgForStmt(elseBody, builder);
+        }
+        if (builder.currentBB().terminator_type.empty()) {
+            builder.setTerminatorJump(mergeBBId);
+        }
+        builder.startBB("if_else_end");
+    }
+
+    builder.currentBB().id = mergeBBId;
+}
+
+static void buildCfgForWhileStmt(CXCursor whileStmt, CfgBuilder& builder) {
+    CXCursor condition = getWhileCondition(whileStmt);
+    CXCursor body = getWhileBody(whileStmt);
+
+    std::string headerBBId = builder.nextBBId("while_header");
+    std::string bodyBBId = builder.nextBBId("while_body");
+    std::string exitBBId = builder.nextBBId("while_exit");
+
+    builder.setTerminatorJump(headerBBId);
+    builder.startBB("while_header");
+    builder.currentBB().id = headerBBId;
+
+    auto condCalls = extractNestedCalls(condition);
+    for (auto& [target, range] : condCalls) {
+        builder.addInstruction("call", target, range);
+    }
+
+    std::string condText = cursorText(condition);
+    CXSourceRange condRange = clang_getCursorExtent(condition);
+    builder.addInstruction("condition", condText, condRange);
+    builder.setTerminatorBranch(condText, bodyBBId, exitBBId);
+
+    builder.startBB("while_body");
+    builder.currentBB().id = bodyBBId;
+
+    if (clang_getCursorKind(body) == CXCursor_CompoundStmt) {
+        buildCfgForCompoundStmt(body, builder);
+    } else {
+        buildCfgForStmt(body, builder);
+    }
+
+    if (builder.currentBB().terminator_type.empty()) {
+        builder.setTerminatorJump(headerBBId);
+    }
+
+    builder.startBB("while_exit");
+    builder.currentBB().id = exitBBId;
+}
+
+static void buildCfgForDoStmt(CXCursor doStmt, CfgBuilder& builder) {
+    CXCursor body;
+    CXCursor condition;
+
+    struct DoData {
+        CXCursor* body;
+        CXCursor* condition;
+    };
+    DoData data{&body, &condition};
+
+    clang_visitChildren(doStmt, [](CXCursor cursor, CXCursor, CXClientData d) -> CXChildVisitResult {
+        auto* dd = static_cast<DoData*>(d);
+        CXCursorKind kind = clang_getCursorKind(cursor);
+        if (dd->body->kind == CXCursor_FirstInvalid) {
+            *dd->body = cursor;
+        } else if (dd->condition->kind == CXCursor_FirstInvalid) {
+            *dd->condition = cursor;
+        }
+        return CXChildVisit_Continue;
+    }, &data);
+
+    std::string bodyBBId = builder.nextBBId("do_body");
+    std::string condBBId = builder.nextBBId("do_cond");
+    std::string exitBBId = builder.nextBBId("do_exit");
+
+    builder.setTerminatorJump(bodyBBId);
+
+    builder.startBB("do_body");
+    builder.currentBB().id = bodyBBId;
+
+    if (clang_getCursorKind(body) == CXCursor_CompoundStmt) {
+        buildCfgForCompoundStmt(body, builder);
+    } else {
+        buildCfgForStmt(body, builder);
+    }
+
+    if (builder.currentBB().terminator_type.empty()) {
+        builder.setTerminatorJump(condBBId);
+    }
+
+    builder.startBB("do_cond");
+    builder.currentBB().id = condBBId;
+
+    auto condCalls = extractNestedCalls(condition);
+    for (auto& [target, range] : condCalls) {
+        builder.addInstruction("call", target, range);
+    }
+
+    std::string condText = cursorText(condition);
+    CXSourceRange condRange = clang_getCursorExtent(condition);
+    builder.addInstruction("condition", condText, condRange);
+    builder.setTerminatorBranch(condText, bodyBBId, exitBBId);
+
+    builder.startBB("do_exit");
+    builder.currentBB().id = exitBBId;
+}
+
+static void buildCfgForForStmt(CXCursor forStmt, CfgBuilder& builder) {
+    CXCursor init = getForInit(forStmt);
+
+    std::string headerBBId = builder.nextBBId("for_header");
+    std::string bodyBBId = builder.nextBBId("for_body");
+    std::string updateBBId = builder.nextBBId("for_update");
+    std::string exitBBId = builder.nextBBId("for_exit");
+
+    if (!clang_Cursor_isNull(init)) {
+        CXCursorKind initKind = clang_getCursorKind(init);
+        if (initKind == CXCursor_DeclStmt) {
+            buildCfgForDeclStmt(init, builder);
+        } else {
+            buildCfgForExprStmt(init, builder);
+        }
+    }
+
+    builder.setTerminatorJump(headerBBId);
+
+    builder.startBB("for_header");
+    builder.currentBB().id = headerBBId;
+
+    CXCursor condition = getForCondition(forStmt);
+    if (!clang_Cursor_isNull(condition)) {
+        auto condCalls = extractNestedCalls(condition);
+        for (auto& [target, range] : condCalls) {
+            builder.addInstruction("call", target, range);
+        }
+        std::string condText = cursorText(condition);
+        CXSourceRange condRange = clang_getCursorExtent(condition);
+        builder.addInstruction("condition", condText, condRange);
+        builder.setTerminatorBranch(condText, bodyBBId, exitBBId);
+    } else {
+        builder.setTerminatorJump(bodyBBId);
+    }
+
+    builder.startBB("for_body");
+    builder.currentBB().id = bodyBBId;
+
+    CXCursor body = getForBody(forStmt);
+    if (!clang_Cursor_isNull(body)) {
+        if (clang_getCursorKind(body) == CXCursor_CompoundStmt) {
+            buildCfgForCompoundStmt(body, builder);
+        } else {
+            buildCfgForStmt(body, builder);
+        }
+    }
+
+    if (builder.currentBB().terminator_type.empty()) {
+        builder.setTerminatorJump(updateBBId);
+    }
+
+    builder.startBB("for_update");
+    builder.currentBB().id = updateBBId;
+
+    CXCursor increment = getForIncrement(forStmt);
+    if (!clang_Cursor_isNull(increment)) {
+        buildCfgForExprStmt(increment, builder);
+    }
+
+    builder.setTerminatorJump(headerBBId);
+
+    builder.startBB("for_exit");
+    builder.currentBB().id = exitBBId;
+}
+
+static void buildCfgForStmt(CXCursor stmt, CfgBuilder& builder) {
+    CXCursorKind kind = clang_getCursorKind(stmt);
+
+    switch (kind) {
+        case CXCursor_CompoundStmt:
+            buildCfgForCompoundStmt(stmt, builder);
+            break;
+        case CXCursor_DeclStmt:
+            buildCfgForDeclStmt(stmt, builder);
+            break;
+        case CXCursor_CallExpr:
+            buildCfgForCallExpr(stmt, builder);
+            break;
+        case CXCursor_ReturnStmt:
+            buildCfgForReturnStmt(stmt, builder);
+            break;
+        case CXCursor_IfStmt:
+            buildCfgForIfStmt(stmt, builder);
+            break;
+        case CXCursor_WhileStmt:
+            buildCfgForWhileStmt(stmt, builder);
+            break;
+        case CXCursor_DoStmt:
+            buildCfgForDoStmt(stmt, builder);
+            break;
+        case CXCursor_ForStmt:
+            buildCfgForForStmt(stmt, builder);
+            break;
+        case CXCursor_BreakStmt:
+            builder.setTerminatorUnreachable();
+            builder.startBB("after_break");
+            break;
+        case CXCursor_ContinueStmt:
+            builder.setTerminatorUnreachable();
+            builder.startBB("after_continue");
+            break;
+        case CXCursor_NullStmt:
+            break;
+        default: {
+            if (kind == CXCursor_UnexposedStmt) {
+                buildCfgForExprStmt(stmt, builder);
+            } else {
+                std::string text = cursorText(stmt);
+                if (!text.empty()) {
+                    CXSourceRange range = clang_getCursorExtent(stmt);
+                    builder.addInstruction("other", text, range);
+                }
+            }
+            break;
+        }
+    }
+}
+
+static void buildCfgForFunction(CXCursor funcDecl, FunctionCfgInfo& cfgInfo) {
+    CfgBuilder builder(cfgInfo.signature);
+
+    builder.startBB("entry");
+    cfgInfo.entry_bb = builder.currentBB().id;
+
+    CXCursor body;
+    struct FuncBodyData {
+        CXCursor* body;
+    };
+    FuncBodyData data{&body};
+
+    clang_visitChildren(funcDecl, [](CXCursor cursor, CXCursor parent, CXClientData d) -> CXChildVisitResult {
+        auto* fd = static_cast<FuncBodyData*>(d);
+        CXCursorKind kind = clang_getCursorKind(cursor);
+        if (kind == CXCursor_CompoundStmt) {
+            *fd->body = cursor;
+        }
+        return CXChildVisit_Continue;
+    }, &data);
+
+    if (!clang_isInvalid(body.kind)) {
+        buildCfgForCompoundStmt(body, builder);
+    }
+
+    auto blocks = builder.finish();
+    cfgInfo.blocks = std::move(blocks);
 }
 
 static CXChildVisitResult visitTopLevel(CXCursor cursor, CXCursor parent, CXClientData data) {
@@ -126,7 +974,7 @@ static CXChildVisitResult visitTopLevel(CXCursor cursor, CXCursor parent, CXClie
             return CXChildVisit_Continue;
         }
 
-        FuncInfo info;
+        FunctionCfgInfo info;
         info.name = getCursorSpelling(cursor);
         info.is_method = isMethod;
         info.source_file = getFileFromLocation(loc);
@@ -158,9 +1006,11 @@ static CXChildVisitResult visitTopLevel(CXCursor cursor, CXCursor parent, CXClie
         }
         info.signature = info.name + "(" + params + "):" + info.return_type;
 
-        std::vector<std::string> calls;
-        clang_visitChildren(cursor, visitForCalls, &calls);
-        info.calls = calls;
+        CallCollector callCollector;
+        clang_visitChildren(cursor, collectCallsVisitor, &callCollector);
+        info.calls = callCollector.calls;
+
+        buildCfgForFunction(cursor, info);
 
         state->functions.push_back(std::move(info));
     }
@@ -170,6 +1020,176 @@ static CXChildVisitResult visitTopLevel(CXCursor cursor, CXCursor parent, CXClie
     }
 
     return CXChildVisit_Continue;
+}
+
+static void outputJson(const ParseState& state, const std::string& outputFile) {
+    std::ostringstream ss;
+    ss << "{";
+    ss << "\"nodes\":[";
+
+    bool firstNode = true;
+
+    for (const auto& func : state.functions) {
+        if (!firstNode) ss << ",";
+        firstNode = false;
+        ss << "{\"id\":\"" << escapeJson(func.signature) << "\"";
+        ss << ",\"type\":\"" << (func.is_method ? "method" : "function") << "\"";
+        ss << ",\"name\":\"" << escapeJson(func.name) << "\"";
+        ss << ",\"return_type\":\"" << escapeJson(func.return_type) << "\"";
+        if (func.is_method) {
+            ss << ",\"class\":\"" << escapeJson(func.class_name) << "\"";
+        }
+        ss << ",\"source_file\":\"" << escapeJson(func.source_file) << "\"";
+        ss << "}";
+
+        for (size_t pi = 0; pi < func.parameters.size(); ++pi) {
+            ss << ",{\"id\":\"" << escapeJson(func.signature + "#" + std::to_string(pi) + ":" + func.parameters[pi].second) << "\"";
+            ss << ",\"type\":\"parameter\"";
+            ss << ",\"name\":\"" << escapeJson(func.parameters[pi].first) << "\"";
+            ss << "}";
+        }
+
+        std::string cfgEntryId = func.signature + "__cfg_entry";
+        ss << ",{\"id\":\"" << escapeJson(cfgEntryId) << "\"";
+        ss << ",\"type\":\"cfg_entry\"";
+        ss << ",\"function\":\"" << escapeJson(func.signature) << "\"";
+        ss << ",\"entry_bb\":\"" << escapeJson(func.entry_bb) << "\"";
+        ss << "}";
+
+        for (const auto& bb : func.blocks) {
+            ss << ",{\"id\":\"" << escapeJson(bb.id) << "\"";
+            ss << ",\"type\":\"basic_block\"";
+            ss << ",\"label\":\"" << escapeJson(bb.label) << "\"";
+            ss << ",\"function\":\"" << escapeJson(func.signature) << "\"";
+            ss << "}";
+
+            for (const auto& instr : bb.instructions) {
+                ss << ",{\"id\":\"" << escapeJson(instr.id) << "\"";
+                ss << ",\"type\":\"instruction\"";
+                ss << ",\"kind\":\"" << escapeJson(instr.kind) << "\"";
+                ss << ",\"text\":\"" << escapeJson(instr.text) << "\"";
+                if (instr.has_location) {
+                    ss << ",\"start_line\":" << instr.start.line;
+                    ss << ",\"start_column\":" << instr.start.column;
+                    ss << ",\"start_offset\":" << instr.start.offset;
+                    ss << ",\"end_line\":" << instr.end.line;
+                    ss << ",\"end_column\":" << instr.end.column;
+                    ss << ",\"end_offset\":" << instr.end.offset;
+                }
+                ss << "}";
+            }
+        }
+    }
+
+    ss << "],\"edges\":[";
+
+    bool firstEdge = true;
+
+    for (const auto& func : state.functions) {
+        if (!firstEdge) ss << ",";
+        firstEdge = false;
+        std::string cfgEntryId = func.signature + "__cfg_entry";
+        ss << "{\"from\":\"" << escapeJson(func.signature) << "\"";
+        ss << ",\"to\":\"" << escapeJson(cfgEntryId) << "\"";
+        ss << ",\"relation\":\"contains\"";
+        ss << ",\"confidence\":\"accurate\"";
+        ss << "}";
+
+        for (size_t pi = 0; pi < func.parameters.size(); ++pi) {
+            if (!firstEdge) ss << ",";
+            firstEdge = false;
+            ss << "{\"from\":\"" << escapeJson(func.signature) << "\"";
+            ss << ",\"to\":\"" << escapeJson(func.signature + "#" + std::to_string(pi) + ":" + func.parameters[pi].second) << "\"";
+            ss << ",\"relation\":\"parameter_to\"";
+            ss << ",\"confidence\":\"accurate\"";
+            ss << "}";
+        }
+
+        for (const auto& bb : func.blocks) {
+            if (!firstEdge) ss << ",";
+            firstEdge = false;
+            ss << "{\"from\":\"" << escapeJson(cfgEntryId) << "\"";
+            ss << ",\"to\":\"" << escapeJson(bb.id) << "\"";
+            ss << ",\"relation\":\"contains\"";
+            ss << ",\"confidence\":\"accurate\"";
+            ss << "}";
+
+            for (const auto& instr : bb.instructions) {
+                if (!firstEdge) ss << ",";
+                firstEdge = false;
+                ss << "{\"from\":\"" << escapeJson(bb.id) << "\"";
+                ss << ",\"to\":\"" << escapeJson(instr.id) << "\"";
+                ss << ",\"relation\":\"contains\"";
+                ss << ",\"confidence\":\"accurate\"";
+                ss << "}";
+
+                if (instr.kind == "call") {
+                    if (!firstEdge) ss << ",";
+                    firstEdge = false;
+                    ss << "{\"from\":\"" << escapeJson(instr.id) << "\"";
+                    ss << ",\"to\":\"" << escapeJson(instr.text) << "\"";
+                    ss << ",\"relation\":\"calls\"";
+                    ss << ",\"confidence\":\"may\"";
+                    ss << "}";
+                }
+            }
+
+            if (bb.terminator_type == "jump") {
+                if (!firstEdge) ss << ",";
+                firstEdge = false;
+                ss << "{\"from\":\"" << escapeJson(bb.id) << "\"";
+                ss << ",\"to\":\"" << escapeJson(bb.terminator_jump_target) << "\"";
+                ss << ",\"relation\":\"control_flow\"";
+                ss << ",\"confidence\":\"accurate\"";
+                ss << ",\"branch\":\"unconditional\"";
+                ss << "}";
+            } else if (bb.terminator_type == "branch") {
+                if (!firstEdge) ss << ",";
+                firstEdge = false;
+                ss << "{\"from\":\"" << escapeJson(bb.id) << "\"";
+                ss << ",\"to\":\"" << escapeJson(bb.terminator_true_bb) << "\"";
+                ss << ",\"relation\":\"control_flow\"";
+                ss << ",\"confidence\":\"accurate\"";
+                ss << ",\"branch\":\"true\"";
+                ss << ",\"condition\":\"" << escapeJson(bb.terminator_condition) << "\"";
+                ss << "}";
+
+                if (!firstEdge) ss << ",";
+                firstEdge = false;
+                ss << "{\"from\":\"" << escapeJson(bb.id) << "\"";
+                ss << ",\"to\":\"" << escapeJson(bb.terminator_false_bb) << "\"";
+                ss << ",\"relation\":\"control_flow\"";
+                ss << ",\"confidence\":\"accurate\"";
+                ss << ",\"branch\":\"false\"";
+                ss << ",\"condition\":\"" << escapeJson(bb.terminator_condition) << "\"";
+                ss << "}";
+            }
+        }
+
+        for (const auto& call : func.calls) {
+            if (!firstEdge) ss << ",";
+            firstEdge = false;
+            ss << "{\"from\":\"" << escapeJson(func.signature) << "\"";
+            ss << ",\"to\":\"" << escapeJson(call) << "\"";
+            ss << ",\"relation\":\"calls\"";
+            ss << ",\"confidence\":\"may\"";
+            ss << "}";
+        }
+    }
+
+    ss << "]}";
+
+    if (outputFile.empty()) {
+        printf("%s\n", ss.str().c_str());
+    } else {
+        std::ofstream ofs(outputFile);
+        if (ofs.is_open()) {
+            ofs << ss.str() << std::endl;
+        } else {
+            fprintf(stderr, "ERROR: Cannot open output file %s\n", outputFile.c_str());
+            return;
+        }
+    }
 }
 
 int main(int argc, const char** argv) {
@@ -263,67 +1283,10 @@ int main(int argc, const char** argv) {
     CXCursor rootCursor = clang_getTranslationUnitCursor(tu);
     clang_visitChildren(rootCursor, visitTopLevel, &state);
 
-    std::ostringstream ss;
-    ss << "{";
-    ss << "\"nodes\":[";
-    for (size_t fi = 0; fi < state.functions.size(); ++fi) {
-        auto& func = state.functions[fi];
-        if (fi > 0) ss << ",";
-        ss << "{\"id\":\"" << escapeJson(func.signature) << "\"";
-        ss << ",\"type\":\"" << (func.is_method ? "method" : "function") << "\"";
-        ss << ",\"name\":\"" << escapeJson(func.name) << "\"";
-        ss << ",\"return_type\":\"" << escapeJson(func.return_type) << "\"";
-        if (func.is_method) {
-            ss << ",\"class\":\"" << escapeJson(func.class_name) << "\"";
-        }
-        ss << ",\"source_file\":\"" << escapeJson(func.source_file) << "\"";
-        ss << "}";
-
-        for (size_t pi = 0; pi < func.parameters.size(); ++pi) {
-            ss << ",{\"id\":\"" << escapeJson(func.signature + "#" + std::to_string(pi) + ":" + func.parameters[pi].second) << "\"";
-            ss << ",\"type\":\"parameter\"";
-            ss << ",\"name\":\"" << escapeJson(func.parameters[pi].first) << "\"";
-            ss << "}";
-        }
-    }
-    ss << "],\"edges\":[";
-    bool firstEdge = true;
-    for (auto& func : state.functions) {
-        for (size_t pi = 0; pi < func.parameters.size(); ++pi) {
-            if (!firstEdge) ss << ",";
-            firstEdge = false;
-            ss << "{\"from\":\"" << escapeJson(func.signature) << "\"";
-            ss << ",\"to\":\"" << escapeJson(func.signature + "#" + std::to_string(pi) + ":" + func.parameters[pi].second) << "\"";
-            ss << ",\"relation\":\"parameter_to\"";
-            ss << ",\"confidence\":\"accurate\"";
-            ss << "}";
-        }
-        for (auto& call : func.calls) {
-            if (!firstEdge) ss << ",";
-            firstEdge = false;
-            ss << "{\"from\":\"" << escapeJson(func.signature) << "\"";
-            ss << ",\"to\":\"" << escapeJson(call) << "\"";
-            ss << ",\"relation\":\"calls\"";
-            ss << ",\"confidence\":\"may\"";
-            ss << "}";
-        }
-    }
-    ss << "]}";
+    outputJson(state, outputFile);
 
     clang_disposeTranslationUnit(tu);
     clang_disposeIndex(index);
-
-    if (outputFile.empty()) {
-        printf("%s\n", ss.str().c_str());
-    } else {
-        std::ofstream ofs(outputFile);
-        if (ofs.is_open()) {
-            ofs << ss.str() << std::endl;
-        } else {
-            fprintf(stderr, "ERROR: Cannot open output file %s\n", outputFile.c_str());
-            return 1;
-        }
-    }
 
     return 0;
 }

@@ -12,6 +12,7 @@ pub mod graph;
 pub mod treesitter;
 pub mod analysis_task;
 pub mod executor;
+pub mod cfg_builder;
 
 pub use grpc_server::GrpcServer;
 pub use logger::init_logger;
@@ -26,6 +27,7 @@ pub use rust_analyzer::{RustFunctionParser, FunctionInfo, FunctionParameter, par
 pub use cross_function_analyzer::{CrossFunctionAnalyzer, FunctionAnalysis, AliasInfo, analyze_cross_function};
 pub use multi_file_analyzer::{MultiFileAnalyzer, VariableId, VariableOccurrence, FileSymbolInfo, FunctionSymbolInfo, VariableInfo};
 pub use graph::{Graph, Node, NodeId, NodeType, Edge, EdgeId, Relation, Confidence, Provenance, RichPath, CycleAnchor};
+pub use cfg_builder::{CCfgBuilder, JavaCfgBuilder, BasicBlock, FunctionCfg, Instruction, InstructionKind, Terminator, CfgBuilderContext};
 pub use treesitter::{JavaSourceAnalyzer, JavaMethodInfo, JavaClassInfo, JavaFieldInfo, SourceAnalyzer, JavaSourceAnalysisTask, CppSourceAnalyzer, CFunctionInfo, CClassInfo, CppSourceAnalysisTask};
 pub use analysis_task::{AnalysisTask, AnalysisResult, NodeIndex, NodeMatcher, DefaultNodeMatcher, AnalysisTaskRunner, AnalysisTaskConfig, TaskType, NodeMatchResult, MatchConfidence, load_task_config_from_toml};
 pub use executor::{
@@ -33,6 +35,7 @@ pub use executor::{
     TaskContext, CheckResult, DataDescriptor, DataType,
     ExecutorRegistry, ExecutionDag, run_dag,
     JavaExecutor, CppExecutor, JniLinkerExecutor, GraphSearchExecutor, ExternalToolExecutor,
+    CfgExecutor, CfgPathExecutor,
     EnvironmentConfig, ResolvedEnvironment,
     ExecutorConfig, load_executors_from_toml,
 };

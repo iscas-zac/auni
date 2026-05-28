@@ -20,6 +20,7 @@ dependencies {
     implementation("io.grpc:grpc-stub:${grpcVersion}")
     implementation("com.google.protobuf:protobuf-java:${protobufVersion}")
     implementation("javax.annotation:javax.annotation-api:1.3.2")
+    implementation("com.github.javaparser:javaparser-core:3.26.4")
     
     testImplementation("org.junit.jupiter:junit-jupiter-api:5.8.2")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.8.2")
@@ -74,6 +75,22 @@ tasks.register<Jar>("fatJar") {
         attributes["Main-Class"] = "com.aunic.examples.PingPongWorker"
     }
     archiveBaseName.set("aunic-java-all")
+    from(
+        configurations.runtimeClasspath.get().map {
+            if (it.isDirectory) it else zipTree(it)
+        }
+    )
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    with(tasks.jar.get() as CopySpec)
+}
+
+tasks.register<Jar>("cfgWorkerJar") {
+    group = "build"
+    description = "Creates a fat jar for the Java CFG worker"
+    manifest {
+        attributes["Main-Class"] = "com.aunic.cfg.JavaCfgWorker"
+    }
+    archiveBaseName.set("auni-java-cfg-worker")
     from(
         configurations.runtimeClasspath.get().map {
             if (it.isDirectory) it else zipTree(it)

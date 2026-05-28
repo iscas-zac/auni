@@ -5,7 +5,7 @@ use crate::executor::{
     TaskContext, CheckResult, DataDescriptor, DataType,
     build_provenance,
 };
-use crate::graph::{NodeId, RichPath};
+use crate::graph::{NodeId, Relation, RichPath};
 
 pub struct GraphSearchExecutor {
     descriptor: ExecutorDescriptor,
@@ -48,7 +48,24 @@ impl GraphSearchExecutor {
     ) -> Option<RichPath> {
         let from_id = blackboard.find_node_id_by_prefix(from)?;
         let to_id = blackboard.find_node_id_by_prefix(to)?;
-        blackboard.graph().find_shortest_path(from_id, to_id)
+        let relations = [Relation::Calls, Relation::Contains];
+        let raw_path = blackboard.graph().find_path_by_relations(from_id, to_id, Some(&relations))?;
+        let filtered: Vec<NodeId> = raw_path.into_iter()
+            .filter(|&id| {
+                blackboard.graph().get_node(id)
+                    .map(|n| n.node_type.as_str() == "method" || n.node_type.as_str() == "function")
+                    .unwrap_or(false)
+            })
+            .collect();
+        if filtered.is_empty() {
+            return None;
+        }
+        let cycles = blackboard.graph().find_cycles_for_path(&filtered);
+        Some(RichPath {
+            base: filtered,
+            cycles,
+            unreachable: false,
+        })
     }
 
     pub fn find_path_by_id(
@@ -57,7 +74,24 @@ impl GraphSearchExecutor {
         from: NodeId,
         to: NodeId,
     ) -> Option<RichPath> {
-        blackboard.graph().find_shortest_path(from, to)
+        let relations = [Relation::Calls, Relation::Contains];
+        let raw_path = blackboard.graph().find_path_by_relations(from, to, Some(&relations))?;
+        let filtered: Vec<NodeId> = raw_path.into_iter()
+            .filter(|&id| {
+                blackboard.graph().get_node(id)
+                    .map(|n| n.node_type.as_str() == "method" || n.node_type.as_str() == "function")
+                    .unwrap_or(false)
+            })
+            .collect();
+        if filtered.is_empty() {
+            return None;
+        }
+        let cycles = blackboard.graph().find_cycles_for_path(&filtered);
+        Some(RichPath {
+            base: filtered,
+            cycles,
+            unreachable: false,
+        })
     }
 
     pub fn find_node_id(
