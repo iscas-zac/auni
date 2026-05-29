@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use dashmap::DashMap;
+use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot, broadcast};
 
 use crate::worker_manager::WorkerManager;
@@ -270,7 +271,11 @@ impl GlobalBlackboard {
                 trace_id,
             );
 
-            self.graph.create_edge(from_id, to_id, relation, confidence, provenance);
+            let mut edge_attrs: HashMap<String, String> = fedge.attributes.clone();
+            edge_attrs.remove("tool");
+            edge_attrs.remove("tool_version");
+
+            self.graph.create_edge_with_attributes(from_id, to_id, relation, confidence, provenance, edge_attrs);
             edges_added += 1;
         }
 

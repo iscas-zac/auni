@@ -35,7 +35,7 @@ pub use executor::{
     TaskContext, CheckResult, DataDescriptor, DataType,
     ExecutorRegistry, ExecutionDag, run_dag,
     JavaExecutor, CppExecutor, JniLinkerExecutor, GraphSearchExecutor, ExternalToolExecutor,
-    CfgExecutor, CfgPathExecutor,
+    CfgExecutor, CfgPathExecutor, CfgFeasibilityExecutor,
     EnvironmentConfig, ResolvedEnvironment,
     ExecutorConfig, load_executors_from_toml,
 };

@@ -84,3 +84,20 @@ params = { from = "processWithFallback", to = "Java_com_example_cfg_PathAnalyzer
 [[executors.cfg_path_search.tasks]]
 name = "find-cfg-path-sum-loop"
 params = { from = "sumWithGuard", to = "sumWithGuard@loop_body", strategy = "with_iterations" }
+
+[executors.cfg_feasibility]
+name = "cfg_feasibility"
+version = "0.1.0"
+type = "cfg_feasibility"
+incremental = false
+
+[executors.cfg_feasibility.inputs]
+cfg_nodes = { name = "cfg_nodes", type = { GraphNodes = { node_types = ["basic_block", "instruction"] } } }
+cfg_edges = { name = "cfg_edges", type = { GraphEdges = { relations = ["control_flow", "calls"] } } }
+
+[executors.cfg_feasibility.outputs]
+feasibility = { name = "feasibility", type = "QueryResult" }
+
+[[executors.cfg_feasibility.tasks]]
+name = "feasibility-dispatch-to-strcmp"
+params = { from = "dispatchCommand", to = "strcmp", strategy = "all_paths" }

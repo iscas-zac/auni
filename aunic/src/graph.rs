@@ -264,6 +264,8 @@ pub struct Edge {
     pub relation: Relation,
     pub confidence: Confidence,
     pub provenance: Provenance,
+    #[serde(default)]
+    pub attributes: HashMap<String, String>,
 }
 
 impl Edge {
@@ -280,7 +282,13 @@ impl Edge {
             relation,
             confidence,
             provenance,
+            attributes: HashMap::new(),
         }
+    }
+
+    pub fn with_attributes(mut self, attrs: HashMap<String, String>) -> Self {
+        self.attributes = attrs;
+        self
     }
 }
 
@@ -602,6 +610,20 @@ impl Graph {
         provenance: Provenance,
     ) -> EdgeId {
         let edge = Edge::new(from, to, relation, confidence, provenance);
+        self.add_edge(edge)
+    }
+
+    pub fn create_edge_with_attributes(
+        &self,
+        from: NodeId,
+        to: NodeId,
+        relation: Relation,
+        confidence: Confidence,
+        provenance: Provenance,
+        attributes: HashMap<String, String>,
+    ) -> EdgeId {
+        let edge = Edge::new(from, to, relation, confidence, provenance)
+            .with_attributes(attributes);
         self.add_edge(edge)
     }
 

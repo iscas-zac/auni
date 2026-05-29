@@ -36,26 +36,32 @@ JNIEXPORT jstring JNICALL Java_com_example_cfg_PathAnalyzer_dispatchCommand(JNIE
     const char *command = (*env)->GetStringUTFChars(env, cmd, NULL);
     char result[256];
 
-    if (strcmp(command, "square") == 0) {
-        snprintf(result, sizeof(result), "square(%d) = %d", arg, arg * arg);
-    } else if (strcmp(command, "cube") == 0) {
-        snprintf(result, sizeof(result), "cube(%d) = %d", arg, arg * arg * arg);
-    } else if (strcmp(command, "factorial") == 0) {
-        jint fact = 1;
-        for (int i = 2; i <= arg; i++) {
-            fact *= i;
+    if (arg <= 0) {
+        if (strcmp(command, "fibonacci") == 0) {
+            jint a = 0, b = 1;
+            for (int i = 0; i < -arg; i++) {
+                jint tmp = a + b;
+                a = b;
+                b = tmp;
+            }
+            snprintf(result, sizeof(result), "fibonacci(%d) = %d", -arg, a);
+        } else {
+            snprintf(result, sizeof(result), "unsupported: %s for arg=%d", command, arg);
         }
-        snprintf(result, sizeof(result), "factorial(%d) = %d", arg, fact);
-    } else if (strcmp(command, "fibonacci") == 0) {
-        jint a = 0, b = 1;
-        for (int i = 0; i < arg; i++) {
-            jint tmp = a + b;
-            a = b;
-            b = tmp;
-        }
-        snprintf(result, sizeof(result), "fibonacci(%d) = %d", arg, a);
     } else {
-        snprintf(result, sizeof(result), "unknown: %s", command);
+        if (strcmp(command, "square") == 0) {
+            snprintf(result, sizeof(result), "square(%d) = %d", arg, arg * arg);
+        } else if (strcmp(command, "cube") == 0) {
+            snprintf(result, sizeof(result), "cube(%d) = %d", arg, arg * arg * arg);
+        } else if (strcmp(command, "factorial") == 0) {
+            jint fact = 1;
+            for (int i = 2; i <= arg; i++) {
+                fact *= i;
+            }
+            snprintf(result, sizeof(result), "factorial(%d) = %d", arg, fact);
+        } else {
+            snprintf(result, sizeof(result), "unsupported: %s for arg=%d", command, arg);
+        }
     }
 
     (*env)->ReleaseStringUTFChars(env, cmd, command);

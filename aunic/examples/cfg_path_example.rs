@@ -5,6 +5,10 @@ use aunic::{
     ExecutionDag,
     GraphSearchExecutor, CfgPathExecutor,
     run_dag, load_executors_from_toml,
+    executor::cfg_feasibility::{
+        analyze_paths_feasibility, analyze_path_feasibility,
+        BranchSide, FeasibilityStatus,
+    },
 };
 
 fn main() {
@@ -344,6 +348,123 @@ fn main() {
             }
         }
         println!();
+    }
+
+    println!("=== Step 9: Path feasibility analysis ===");
+    println!();
+    println!("  Analyzing whether each path is feasible given branch conditions.");
+    println!("  The C dispatchCommand now has a guard: arg<=0 goes to fibonacci,");
+    println!("  arg>0 goes to square/cube/factorial. This creates clear");
+    println!("  feasible and infeasible paths.");
+    println!();
+
+    let feasibility_queries: Vec<(&str, &str, &str)> = vec![
+        ("dispatchCommand", "strcmp", "all_paths"),
+        ("processWithFallback", "strcmp", "shortest"),
+    ];
+
+    for (from, to, strategy) in &feasibility_queries {
+        println!("  Feasibility query: {} --{}--> {} [{}]", from, strategy, to, strategy);
+        let results = analyze_paths_feasibility(&blackboard, from, to, strategy);
+
+        if results.is_empty() {
+            println!("    No paths found");
+        } else {
+            println!("    Found {} path(s):", results.len());
+            for (i, result) in results.iter().enumerate() {
+                if i >= 5 { break; }
+                println!();
+                println!("    Path {} — {}:", i + 1, result.status);
+
+                if !result.branch_decisions.is_empty() {
+                    println!("      Branch decisions:");
+                    for (j, d) in result.branch_decisions.iter().enumerate() {
+                        let file_str = d.source_file.as_ref().map(|f| {
+                            let p = std::path::Path::new(f);
+                            p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.clone())
+                        }).unwrap_or_default();
+                        let line_str = d.source_line.map(|l| format!("L{}", l + 1)).unwrap_or_default();
+                        let loc = if file_str.is_empty() {
+                            String::new()
+                        } else if line_str.is_empty() {
+                            format!("{}: ", file_str)
+                        } else {
+                            format!("{}:{}: ", file_str, line_str)
+                        };
+                        let branch_marker = match d.branch_taken {
+                            BranchSide::True => "✓ TRUE",
+                            BranchSide::False => "✗ FALSE",
+                        };
+                        println!("        [{}] {}if ({}) → {}", j, loc, d.condition_text, branch_marker);
+                    }
+                }
+
+                if !result.constraints.is_empty() {
+                    println!("      Path constraints:");
+                    for (j, c) in result.constraints.iter().enumerate() {
+                        println!("        [{}] {} {} {}  (from decision {})", j, c.variable, c.op, c.value, c.origin_decision);
+                    }
+                }
+
+                if !result.variable_assignments.is_empty() {
+                    println!("      Feasible solution:");
+                    for a in &result.variable_assignments {
+                        let type_str = a.type_hint.as_ref().map(|t| format!(":{}", t)).unwrap_or_default();
+                        println!("        {}{} = {}  (from {})", a.variable, type_str, a.value, a.source);
+                    }
+                }
+
+                if !result.conflicts.is_empty() {
+                    println!("      Conflicts:");
+                    for c in &result.conflicts {
+                        println!("        constraint[{}] vs constraint[{}]: {}",
+                            c.constraint_a, c.constraint_b, c.reason);
+                    }
+                }
+            }
+        }
+        println!();
+    }
+
+    println!("  Cross-language feasibility (main -> strcmp):");
+    println!("  Demonstrating branch decisions across Java and C boundaries.");
+    println!();
+    {
+        let cross_results = analyze_paths_feasibility(&blackboard, "main", "strcmp", "all_paths");
+        for (i, result) in cross_results.iter().enumerate() {
+            if i >= 3 { break; }
+            println!("    Cross-language path {} — {}:", i + 1, result.status);
+            if !result.branch_decisions.is_empty() {
+                for (j, d) in result.branch_decisions.iter().enumerate() {
+                    let file_str = d.source_file.as_ref().map(|f| {
+                        let p = std::path::Path::new(f);
+                        p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.clone())
+                    }).unwrap_or_default();
+                    let line_str = d.source_line.map(|l| format!("L{}", l + 1)).unwrap_or_default();
+                    let loc = if file_str.is_empty() { String::new() } else { format!("{}:{}: ", file_str, line_str) };
+                    let branch_marker = match d.branch_taken {
+                        BranchSide::True => "✓ TRUE",
+                        BranchSide::False => "✗ FALSE",
+                    };
+                    println!("      [{}] {}if ({}) → {}", j, loc, d.condition_text, branch_marker);
+                }
+            }
+            if !result.constraints.is_empty() {
+                println!("    Constraints: {}",
+                    result.constraints.iter()
+                        .map(|c| format!("{}{}{}", c.variable, c.op, c.value))
+                        .collect::<Vec<_>>()
+                        .join(", "));
+            }
+            if !result.conflicts.is_empty() {
+                println!("    Conflicts: {}",
+                    result.conflicts.iter()
+                        .map(|c| c.reason.clone())
+                        .collect::<Vec<_>>()
+                        .join("; "));
+            }
+            println!();
+        }
     }
 
     println!("=== ALL STEPS COMPLETED ===");

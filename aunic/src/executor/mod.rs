@@ -8,6 +8,7 @@ pub mod cfg_intra_path;
 pub mod cfg_inter_path;
 pub mod cfg_jni_resolver;
 pub mod cfg_path_executor;
+pub mod cfg_feasibility;
 
 pub use java_executor::JavaExecutor;
 pub use cpp_executor::CppExecutor;
@@ -16,6 +17,7 @@ pub use graph_search_executor::GraphSearchExecutor;
 pub use external_tool_executor::ExternalToolExecutor;
 pub use cfg_executor::CfgExecutor;
 pub use cfg_path_executor::CfgPathExecutor;
+pub use cfg_feasibility::CfgFeasibilityExecutor;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -773,6 +775,19 @@ pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegis
                         .with_timeout(timeout_ms)
                         .with_max_paths(max_paths)
                         .with_max_depth(max_depth),
+                )
+            }
+            "cfg_feasibility" => {
+                let timeout_ms = exec_config.other.get("timeout_ms")
+                    .and_then(|v| v.as_integer())
+                    .unwrap_or(10000) as u64;
+                let max_paths = exec_config.other.get("max_paths")
+                    .and_then(|v| v.as_integer())
+                    .unwrap_or(50) as usize;
+                Box::new(
+                    CfgFeasibilityExecutor::new(&exec_config.name, &exec_config.version)
+                        .with_timeout(timeout_ms)
+                        .with_max_paths(max_paths),
                 )
             }
             "external" => {
