@@ -165,10 +165,7 @@ impl ResolvedEnvironment {
             return expanded;
         }
         let full = std::path::Path::new(&self.working_directory).join(&expanded);
-        if full.exists() {
-            return full.to_string_lossy().to_string();
-        }
-        expanded
+        full.to_string_lossy().to_string()
     }
 
     pub fn apply_to_command(&self, command: &mut std::process::Command) {

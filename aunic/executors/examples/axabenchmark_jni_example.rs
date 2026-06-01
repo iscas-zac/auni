@@ -18,14 +18,10 @@ fn main() {
     println!("builds a cross-language call graph, and verifies PointsTo annotations.");
     println!();
 
-    let root = std::env::current_dir().unwrap_or_default();
-    let project_root = if root.file_name().map(|n| n == "aunic").unwrap_or(false) {
-        root.parent().unwrap_or(&root).to_path_buf()
-    } else {
-        root.clone()
-    };
-    unsafe { std::env::set_var("AUNI_PROJECT_ROOT", &project_root); }
-    let config_path = project_root.join("aunic").join("executors").join("examples").join("axabenchmark_jni_example").join("axabenchmark_jni.toml");
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let project_root = manifest_dir.parent().and_then(|p| p.parent()).unwrap_or(&manifest_dir);
+    unsafe { std::env::set_var("AUNI_PROJECT_ROOT", project_root); }
+    let config_path = manifest_dir.join("examples").join("axabenchmark_jni_example").join("axabenchmark_jni.toml");
     let blackboard = Arc::new(GlobalBlackboard::new());
 
     println!("=== Step 1: Load executors from TOML ===");

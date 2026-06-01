@@ -8,8 +8,7 @@ output_format = "graph_fragments"
 args = ["$AUNI_PROJECT_ROOT/auni-python/auni_python_worker.py"]
 
 [executors.python_analyzer.environment]
-working_directory = "$AUNI_PROJECT_ROOT"
-env_inherit = ["CONDA_PREFIX", "PATH"]
+env_inherit = ["AUNI_PROJECT_ROOT", "CONDA_PREFIX", "PATH"]
 
 [executors.python_analyzer.inputs]
 source = { name = "source", type = { SourceCode = { languages = ["python"] } } }
@@ -20,15 +19,15 @@ edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "contain
 
 [[executors.python_analyzer.tasks]]
 name = "parse-server"
-source = "$AUNI_PROJECT_ROOT/aunic/examples/network_example/demo-project/server.py"
+source = "demo-project/server.py"
 
 [[executors.python_analyzer.tasks]]
 name = "parse-client"
-source = "$AUNI_PROJECT_ROOT/aunic/examples/network_example/demo-project/client.py"
+source = "demo-project/client.py"
 
 [[executors.python_analyzer.tasks]]
 name = "parse-analyze"
-source = "$AUNI_PROJECT_ROOT/aunic/examples/network_example/demo-project/analyze.py"
+source = "demo-project/analyze.py"
 
 [executors.command_call_detector]
 name = "command_call_detector"
@@ -40,8 +39,7 @@ output_format = "graph_fragments"
 args = ["$AUNI_PROJECT_ROOT/auni-python/command_call_detector.py"]
 
 [executors.command_call_detector.environment]
-working_directory = "$AUNI_PROJECT_ROOT"
-env_inherit = ["CONDA_PREFIX", "PATH"]
+env_inherit = ["AUNI_PROJECT_ROOT", "CONDA_PREFIX", "PATH"]
 
 [executors.command_call_detector.inputs]
 functions = { name = "functions", type = { GraphNodes = { node_types = ["function", "method"] } }, from = "python_analyzer" }
@@ -51,15 +49,15 @@ command_edges = { name = "command_edges", type = { GraphEdges = { relations = ["
 
 [[executors.command_call_detector.tasks]]
 name = "detect-cmd-server"
-source = "$AUNI_PROJECT_ROOT/aunic/examples/network_example/demo-project/server.py"
+source = "demo-project/server.py"
 
 [[executors.command_call_detector.tasks]]
 name = "detect-cmd-client"
-source = "$AUNI_PROJECT_ROOT/aunic/examples/network_example/demo-project/client.py"
+source = "demo-project/client.py"
 
 [[executors.command_call_detector.tasks]]
 name = "detect-cmd-analyze"
-source = "$AUNI_PROJECT_ROOT/aunic/examples/network_example/demo-project/analyze.py"
+source = "demo-project/analyze.py"
 
 [executors.port_detector]
 name = "port_detector"
@@ -71,8 +69,7 @@ output_format = "graph_fragments"
 args = ["$AUNI_PROJECT_ROOT/auni-python/port_detector.py"]
 
 [executors.port_detector.environment]
-working_directory = "$AUNI_PROJECT_ROOT"
-env_inherit = ["CONDA_PREFIX", "PATH"]
+env_inherit = ["AUNI_PROJECT_ROOT", "CONDA_PREFIX", "PATH"]
 
 [executors.port_detector.inputs]
 functions = { name = "functions", type = { GraphNodes = { node_types = ["function", "method"] } }, from = "python_analyzer" }
@@ -83,12 +80,12 @@ port_connect_edges = { name = "port_connect_edges", type = { GraphEdges = { rela
 
 [[executors.port_detector.tasks]]
 name = "detect-port-server"
-source = "$AUNI_PROJECT_ROOT/aunic/examples/network_example/demo-project/server.py"
+source = "demo-project/server.py"
 
 [[executors.port_detector.tasks]]
 name = "detect-port-client"
-source = "$AUNI_PROJECT_ROOT/aunic/examples/network_example/demo-project/client.py"
+source = "demo-project/client.py"
 
 [[executors.port_detector.tasks]]
 name = "detect-port-analyze"
-source = "$AUNI_PROJECT_ROOT/aunic/examples/network_example/demo-project/analyze.py"
+source = "demo-project/analyze.py"

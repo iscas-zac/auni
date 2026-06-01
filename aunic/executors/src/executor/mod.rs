@@ -65,11 +65,18 @@ pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegis
     let config: ExecutorConfigFile = toml::from_str(&content)
         .map_err(|e| format!("Failed to parse config: {}", e))?;
 
+    let config_dir = path.parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".to_string());
+
     let mut registry = ExecutorRegistry::new();
     let mut task_configs: HashMap<String, Vec<ExecutorTaskConfig>> = HashMap::new();
 
     for (_, exec_config) in config.executors {
-        let env_config = exec_config.environment.clone();
+        let mut env_config = exec_config.environment.clone();
+        if env_config.working_directory.is_empty() {
+            env_config.working_directory = config_dir.clone();
+        }
         let mut executor: Box<dyn Executor> = match exec_config.executor_type.as_str() {
             "java" => Box::new(JavaExecutor::new(&exec_config.name, &exec_config.version)),
             "cpp" | "c_cpp" => Box::new(CppExecutor::new(&exec_config.name, &exec_config.version)),

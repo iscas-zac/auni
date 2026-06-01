@@ -11,6 +11,9 @@ args = [
     "-I", "$CONDA_PREFIX/lib/jvm/include/linux",
 ]
 
+[executors.c_clang_analyzer.environment]
+env_inherit = ["AUNI_PROJECT_ROOT", "CONDA_PREFIX"]
+
 [executors.c_clang_analyzer.inputs]
 source = { name = "source", type = { SourceCode = { languages = ["c", "cpp"] } } }
 
@@ -20,7 +23,7 @@ edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "paramet
 
 [[executors.c_clang_analyzer.tasks]]
 name = "parse-pathanalyzer"
-source = "examples/cfg_path_example/c-src/pathanalyzer.c"
+source = "c-src/pathanalyzer.c"
 
 [executors.java_analyzer]
 name = "java_analyzer"
@@ -33,6 +36,9 @@ args = [
     "-jar", "$AUNI_PROJECT_ROOT/auni-java/build/libs/auni-java-cfg-worker-0.1.0.jar",
 ]
 
+[executors.java_analyzer.environment]
+env_inherit = ["AUNI_PROJECT_ROOT"]
+
 [executors.java_analyzer.inputs]
 source = { name = "source", type = { SourceCode = { languages = ["java"] } } }
 
@@ -42,7 +48,7 @@ edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "paramet
 
 [[executors.java_analyzer.tasks]]
 name = "parse-PathAnalyzer"
-source = "examples/cfg_path_example/java-src/com/example/cfg/PathAnalyzer.java"
+source = "java-src/com/example/cfg/PathAnalyzer.java"
 
 [executors.jni_linker]
 name = "jni_linker"

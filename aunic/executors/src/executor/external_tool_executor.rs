@@ -395,10 +395,13 @@ impl Executor for ExternalToolExecutor {
 
         context.resolved_environment.apply_to_command(&mut command);
 
-        if !context.task_config.source.is_empty() {
-            let expanded_source = context.resolved_environment.expand(&context.task_config.source);
-            command.arg(&expanded_source);
-        }
+        let expanded_source = if !context.task_config.source.is_empty() {
+            let resolved = context.resolved_environment.resolve_source_path(&context.task_config.source);
+            command.arg(&resolved);
+            resolved
+        } else {
+            String::new()
+        };
 
         for (key, value) in &context.task_config.params {
             command.arg(format!("--{}={}", key, value));
@@ -441,7 +444,7 @@ impl Executor for ExternalToolExecutor {
                                 &self.descriptor.version,
                                 &self.descriptor.executor_type,
                                 &command_str,
-                                Some(std::path::Path::new(&context.task_config.source)),
+                                Some(std::path::Path::new(&expanded_source)),
                                 &context.dependency_provenances,
                             );
 

@@ -11,6 +11,9 @@ args = [
     "-I", "$CONDA_PREFIX/lib/jvm/include/linux",
 ]
 
+[executors.c_clang_analyzer.environment]
+env_inherit = ["AUNI_PROJECT_ROOT", "CONDA_PREFIX"]
+
 [executors.c_clang_analyzer.inputs]
 source = { name = "source", type = { SourceCode = { languages = ["c", "cpp"] } } }
 
@@ -20,11 +23,11 @@ edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "paramet
 
 [[executors.c_clang_analyzer.tasks]]
 name = "parse-nativecalc"
-source = "examples/jni_example/c-src/nativecalc.c"
+source = "c-src/nativecalc.c"
 
 [[executors.c_clang_analyzer.tasks]]
 name = "parse-helper"
-source = "examples/jni_example/c-src/helper.cpp"
+source = "c-src/helper.cpp"
 
 [executors.java_analyzer]
 name = "java_analyzer"
@@ -37,6 +40,9 @@ args = [
     "-jar", "$AUNI_PROJECT_ROOT/auni-java/build/libs/auni-java-cfg-worker-0.1.0.jar",
 ]
 
+[executors.java_analyzer.environment]
+env_inherit = ["AUNI_PROJECT_ROOT"]
+
 [executors.java_analyzer.inputs]
 source = { name = "source", type = { SourceCode = { languages = ["java"] } } }
 
@@ -46,11 +52,11 @@ edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "paramet
 
 [[executors.java_analyzer.tasks]]
 name = "parse-NativeCalculator"
-source = "examples/jni_example/java-src/com/example/jni/NativeCalculator.java"
+source = "java-src/com/example/jni/NativeCalculator.java"
 
 [[executors.java_analyzer.tasks]]
 name = "parse-DataProcessor"
-source = "examples/jni_example/java-src/com/example/jni/DataProcessor.java"
+source = "java-src/com/example/jni/DataProcessor.java"
 
 [executors.jni_linker]
 name = "jni_linker"
