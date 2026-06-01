@@ -1,0 +1,103 @@
+[executors.c_clang_analyzer]
+name = "c_clang_analyzer"
+version = "0.1.0"
+type = "external"
+incremental = true
+executable = "$AUNI_PROJECT_ROOT/auni-clang/build/auni-clang-worker"
+output_format = "graph_fragments"
+args = [
+    "-I", "$CONDA_PREFIX/lib/clang/22/include",
+    "-I", "$CONDA_PREFIX/lib/jvm/include",
+    "-I", "$CONDA_PREFIX/lib/jvm/include/linux",
+]
+
+[executors.c_clang_analyzer.inputs]
+source = { name = "source", type = { SourceCode = { languages = ["c", "cpp"] } } }
+
+[executors.c_clang_analyzer.outputs]
+nodes = { name = "nodes", type = { GraphNodes = { node_types = ["function", "method", "basic_block", "instruction", "cfg_entry"] } } }
+edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to", "contains", "control_flow"] } } }
+
+[[executors.c_clang_analyzer.tasks]]
+name = "parse-pathanalyzer"
+source = "examples/cfg_path_example/c-src/pathanalyzer.c"
+
+[executors.java_analyzer]
+name = "java_analyzer"
+version = "0.1.0"
+type = "external"
+incremental = true
+executable = "java"
+output_format = "graph_fragments"
+args = [
+    "-jar", "$AUNI_PROJECT_ROOT/auni-java/build/libs/auni-java-cfg-worker-0.1.0.jar",
+]
+
+[executors.java_analyzer.inputs]
+source = { name = "source", type = { SourceCode = { languages = ["java"] } } }
+
+[executors.java_analyzer.outputs]
+nodes = { name = "nodes", type = { GraphNodes = { node_types = ["method", "basic_block", "instruction", "cfg_entry"] } } }
+edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to", "contains", "control_flow"] } } }
+
+[[executors.java_analyzer.tasks]]
+name = "parse-PathAnalyzer"
+source = "examples/cfg_path_example/java-src/com/example/cfg/PathAnalyzer.java"
+
+[executors.jni_linker]
+name = "jni_linker"
+version = "0.1.0"
+type = "jni_linker"
+incremental = true
+
+[executors.jni_linker.inputs]
+methods = { name = "methods", type = { GraphNodes = { node_types = ["method"] } }, from = "java_analyzer" }
+functions = { name = "functions", type = { GraphNodes = { node_types = ["function"] } }, from = "c_clang_analyzer" }
+
+[executors.jni_linker.outputs]
+jni_edges = { name = "jni_edges", type = { GraphEdges = { relations = ["calls"] } } }
+
+[[executors.jni_linker.tasks]]
+name = "link-jni"
+
+[executors.cfg_path_search]
+name = "cfg_path_search"
+version = "0.1.0"
+type = "cfg_path_search"
+incremental = false
+
+[executors.cfg_path_search.inputs]
+cfg_nodes = { name = "cfg_nodes", type = { GraphNodes = { node_types = ["basic_block", "instruction"] } } }
+cfg_edges = { name = "cfg_edges", type = { GraphEdges = { relations = ["control_flow", "calls"] } } }
+
+[executors.cfg_path_search.outputs]
+paths = { name = "paths", type = "QueryResult" }
+
+[[executors.cfg_path_search.tasks]]
+name = "find-cfg-path-analyze-to-native"
+params = { from = "analyzePath", to = "Java_com_example_cfg_PathAnalyzer_classifyValue", strategy = "shortest" }
+
+[[executors.cfg_path_search.tasks]]
+name = "find-cfg-path-dispatch-to-sqrt"
+params = { from = "processWithFallback", to = "Java_com_example_cfg_PathAnalyzer_iterativeSqrt", strategy = "all_paths" }
+
+[[executors.cfg_path_search.tasks]]
+name = "find-cfg-path-sum-loop"
+params = { from = "sumWithGuard", to = "sumWithGuard@loop_body", strategy = "with_iterations" }
+
+[executors.cfg_feasibility]
+name = "cfg_feasibility"
+version = "0.1.0"
+type = "cfg_feasibility"
+incremental = false
+
+[executors.cfg_feasibility.inputs]
+cfg_nodes = { name = "cfg_nodes", type = { GraphNodes = { node_types = ["basic_block", "instruction"] } } }
+cfg_edges = { name = "cfg_edges", type = { GraphEdges = { relations = ["control_flow", "calls"] } } }
+
+[executors.cfg_feasibility.outputs]
+feasibility = { name = "feasibility", type = "QueryResult" }
+
+[[executors.cfg_feasibility.tasks]]
+name = "feasibility-dispatch-to-strcmp"
+params = { from = "dispatchCommand", to = "strcmp", strategy = "all_paths" }

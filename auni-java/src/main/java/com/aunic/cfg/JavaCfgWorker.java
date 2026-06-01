@@ -7,6 +7,8 @@ import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.stmt.*;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.body.AnnotationDeclaration;
+import com.github.javaparser.ast.body.AnnotationMemberDeclaration;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -62,7 +64,20 @@ public class JavaCfgWorker {
         boolean isMethod;
         String className;
         String entryBB;
+        int startLine = -1;
+        boolean isNative = false;
         List<BasicBlockInfo> blocks = new ArrayList<>();
+        List<AnnotationInfo> annotations = new ArrayList<>();
+        java.util.Map<String, String> localMethodSigs = new java.util.LinkedHashMap<>();
+    }
+
+    static class AnnotationInfo {
+        String name;
+        Map<String, String> attributes = new LinkedHashMap<>();
+
+        AnnotationInfo(String name) {
+            this.name = name;
+        }
     }
 
     static class CfgBuilder {
@@ -195,6 +210,21 @@ public class JavaCfgWorker {
 
         cu.findAll(ClassOrInterfaceDeclaration.class).forEach(cls -> {
             String className = cls.getNameAsString();
+            String packagePrefix = cu.getPackageDeclaration()
+                    .map(pd -> pd.getNameAsString() + ".")
+                    .orElse("");
+            String fullClassName = packagePrefix + className;
+
+            java.util.Map<String, String> localMethodSigs = new java.util.LinkedHashMap<>();
+            cls.findAll(MethodDeclaration.class).forEach(m -> {
+                StringBuilder p = new StringBuilder();
+                for (int i = 0; i < m.getParameters().size(); i++) {
+                    if (i > 0) p.append(",");
+                    p.append(m.getParameters().get(i).getType().asString());
+                }
+                String sig = fullClassName + "." + m.getNameAsString() + "(" + p + "):" + m.getType().asString();
+                localMethodSigs.put(m.getNameAsString(), sig);
+            });
 
             cls.findAll(MethodDeclaration.class).forEach(method -> {
                 FunctionCfgInfo info = new FunctionCfgInfo();
@@ -203,6 +233,12 @@ public class JavaCfgWorker {
                 info.className = className;
                 info.sourceFile = finalSourceFile;
                 info.returnType = method.getType().asString();
+                info.isNative = method.isNative();
+                info.localMethodSigs = new java.util.LinkedHashMap<>(localMethodSigs);
+
+                if (method.getRange().isPresent()) {
+                    info.startLine = method.getRange().get().begin.line - 1;
+                }
 
                 method.getParameters().forEach(p -> {
                     info.parameters.add(new String[]{p.getNameAsString(), p.getType().asString()});
@@ -213,9 +249,11 @@ public class JavaCfgWorker {
                     if (i > 0) params.append(",");
                     params.append(info.parameters.get(i)[1]);
                 }
-                info.signature = info.name + "(" + params + "):" + info.returnType;
+                info.signature = fullClassName + "." + info.name + "(" + params + "):" + info.returnType;
 
-                extractMethodCalls(method, info.calls);
+                extractMethodCalls(method, info.calls, fullClassName, cls);
+
+                extractAnnotations(method, info);
 
                 if (method.getBody().isPresent()) {
                     buildCfg(method, info);
@@ -237,16 +275,50 @@ public class JavaCfgWorker {
         }
     }
 
-    private static void extractMethodCalls(MethodDeclaration method, List<String> calls) {
-        method.findAll(MethodCallExpr.class).forEach(call -> {
-            StringBuilder sb = new StringBuilder();
-            sb.append(call.getNameAsString()).append("(");
-            for (int i = 0; i < call.getArguments().size(); i++) {
-                if (i > 0) sb.append(",");
-                sb.append("?");
+    private static void extractMethodCalls(MethodDeclaration method, List<String> calls, String fullClassName, ClassOrInterfaceDeclaration cls) {
+        java.util.Map<String, String> localMethods = new java.util.LinkedHashMap<>();
+        cls.findAll(MethodDeclaration.class).forEach(m -> {
+            StringBuilder params = new StringBuilder();
+            for (int i = 0; i < m.getParameters().size(); i++) {
+                if (i > 0) params.append(",");
+                params.append(m.getParameters().get(i).getType().asString());
             }
-            sb.append(")");
-            calls.add(sb.toString());
+            String sig = fullClassName + "." + m.getNameAsString() + "(" + params + "):" + m.getType().asString();
+            localMethods.put(m.getNameAsString(), sig);
+        });
+
+        method.findAll(MethodCallExpr.class).forEach(call -> {
+            String callName = call.getNameAsString();
+            if (localMethods.containsKey(callName)) {
+                calls.add(localMethods.get(callName));
+            } else {
+                StringBuilder sb = new StringBuilder();
+                sb.append(callName).append("(");
+                for (int i = 0; i < call.getArguments().size(); i++) {
+                    if (i > 0) sb.append(",");
+                    sb.append("?");
+                }
+                sb.append(")");
+                calls.add(sb.toString());
+            }
+        });
+    }
+
+    private static void extractAnnotations(MethodDeclaration method, FunctionCfgInfo info) {
+        method.getAnnotations().forEach(annotation -> {
+            AnnotationInfo annInfo = new AnnotationInfo(annotation.getNameAsString());
+
+            if (annotation.isNormalAnnotationExpr()) {
+                NormalAnnotationExpr normalAnn = annotation.asNormalAnnotationExpr();
+                normalAnn.getPairs().forEach(pair -> {
+                    annInfo.attributes.put(pair.getNameAsString(), pair.getValue().toString());
+                });
+            } else if (annotation.isSingleMemberAnnotationExpr()) {
+                SingleMemberAnnotationExpr singleAnn = annotation.asSingleMemberAnnotationExpr();
+                annInfo.attributes.put("value", singleAnn.getMemberValue().toString());
+            }
+
+            info.annotations.add(annInfo);
         });
     }
 
@@ -307,6 +379,9 @@ public class JavaCfgWorker {
     private static void extractNestedCalls(Expression expr, CfgBuilder builder, FunctionCfgInfo info) {
         expr.findAll(MethodCallExpr.class).forEach(call -> {
             String target = call.getNameAsString();
+            if (info.localMethodSigs.containsKey(target)) {
+                target = info.localMethodSigs.get(target);
+            }
             builder.addInstruction("call", target, call);
         });
     }
@@ -318,6 +393,9 @@ public class JavaCfgWorker {
             MethodCallExpr call = expr.asMethodCallExpr();
             call.getArguments().forEach(arg -> extractNestedCalls(arg, builder, info));
             String target = call.getNameAsString();
+            if (info.localMethodSigs.containsKey(target)) {
+                target = info.localMethodSigs.get(target);
+            }
             builder.addInstruction("call", target, call);
         } else if (expr.isAssignExpr()) {
             AssignExpr assign = expr.asAssignExpr();
@@ -624,6 +702,35 @@ public class JavaCfgWorker {
                 ss.append(",\"class\":\"").append(escapeJson(func.className)).append("\"");
             }
             ss.append(",\"source_file\":\"").append(escapeJson(func.sourceFile)).append("\"");
+            if (func.startLine >= 0) {
+                ss.append(",\"start_line\":").append(func.startLine);
+            }
+            if (func.isNative) {
+                ss.append(",\"is_native\":true");
+            }
+
+            if (!func.annotations.isEmpty()) {
+                ss.append(",\"annotations\":[");
+                boolean firstAnn = true;
+                for (AnnotationInfo ann : func.annotations) {
+                    if (!firstAnn) ss.append(",");
+                    firstAnn = false;
+                    ss.append("{\"name\":\"").append(escapeJson(ann.name)).append("\"");
+                    if (!ann.attributes.isEmpty()) {
+                        ss.append(",\"attributes\":{");
+                        boolean firstAttr = true;
+                        for (Map.Entry<String, String> entry : ann.attributes.entrySet()) {
+                            if (!firstAttr) ss.append(",");
+                            firstAttr = false;
+                            ss.append("\"").append(escapeJson(entry.getKey())).append("\":\"").append(escapeJson(entry.getValue())).append("\"");
+                        }
+                        ss.append("}");
+                    }
+                    ss.append("}");
+                }
+                ss.append("]");
+            }
+
             ss.append("}");
 
             for (int pi = 0; pi < func.parameters.size(); pi++) {

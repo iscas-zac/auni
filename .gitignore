@@ -2,11 +2,15 @@
 .pixi/*
 !.pixi/config.toml
 
-aunic/target/*
-aunic/examples/**/vscode/*
-!aunic/examples/**/vscode/src/
-aunic/src/pb/*
-aunic/logs/*
+aunic/**/target/*
+aunic/**/logs/*
+aunic/**/examples/**/vscode/*
+!aunic/**/examples/**/vscode/src/
+aunic/**/src/pb/*
+aunic/**/examples/**/.gradle/*
+aunic/**/examples/**/build/*
+aunic/**/examples/**/*.jar
+aunic/**/examples/axabenchmark_jni_example/**/*
 **/__pycache__/
 
 vscode/node_modules
@@ -21,6 +25,3 @@ auni-java/logs/*
 logs/*
 output/
 
-aunic/examples/graph_example/taie-worker/.gradle/*
-aunic/examples/graph_example/taie-worker/build/*
-aunic/examples/graph_example/*.jar
