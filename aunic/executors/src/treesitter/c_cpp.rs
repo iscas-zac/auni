@@ -1,7 +1,7 @@
 use tree_sitter::{Parser, Node};
 use aunic::graph::{Graph, NodeId, NodeType, Relation, Confidence, Provenance};
 use aunic::location::{FileId, FilePosition, TextRange, TextPosition};
-use aunic::orchestrator::{FragmentNode, FragmentEdge};
+use aunic::orchestrator::{FragmentNode, FragmentEdge, NodeSpec, EdgeSpec};
 use std::path::PathBuf;
 use std::collections::HashMap;
 
@@ -133,6 +133,48 @@ impl CppSourceAnalyzer {
         Ok(Self::functions_to_fragments(&functions, trace_id, "treesitter-cpp"))
     }
 
+    pub fn parse_c_to_specs(
+        &mut self,
+        source_code: &str,
+        trace_id: &str,
+    ) -> Result<(Vec<NodeSpec>, Vec<EdgeSpec>), String> {
+        let _timer = aunic::perf::ScopeTimer::new(format!(
+            "parse_c_to_specs({}B)", source_code.len()
+        ));
+        let tree = self.c_parser
+            .parse(source_code, None)
+            .ok_or_else(|| "Failed to parse C source code".to_string())?;
+
+        let root_node = tree.root_node();
+        let mut functions = Vec::new();
+        let file_id = FileId(0);
+        let graph = Graph::new();
+        self.extract_c_functions(root_node, source_code, file_id, &graph, &mut functions);
+
+        Ok(Self::functions_to_specs(&functions, trace_id, "treesitter-c"))
+    }
+
+    pub fn parse_cpp_to_specs(
+        &mut self,
+        source_code: &str,
+        trace_id: &str,
+    ) -> Result<(Vec<NodeSpec>, Vec<EdgeSpec>), String> {
+        let _timer = aunic::perf::ScopeTimer::new(format!(
+            "parse_cpp_to_specs({}B)", source_code.len()
+        ));
+        let tree = self.cpp_parser
+            .parse(source_code, None)
+            .ok_or_else(|| "Failed to parse C++ source code".to_string())?;
+
+        let root_node = tree.root_node();
+        let mut functions = Vec::new();
+        let file_id = FileId(0);
+        let graph = Graph::new();
+        self.extract_cpp_functions(root_node, source_code, file_id, &graph, &mut functions);
+
+        Ok(Self::functions_to_specs(&functions, trace_id, "treesitter-cpp"))
+    }
+
     fn functions_to_fragments(
         functions: &[CFunctionInfo],
         trace_id: &str,
@@ -190,6 +232,64 @@ impl CppSourceAnalyzer {
         }
 
         (nodes, edges)
+    }
+
+    fn functions_to_specs(
+        functions: &[CFunctionInfo],
+        trace_id: &str,
+        tool: &str,
+    ) -> (Vec<NodeSpec>, Vec<EdgeSpec>) {
+        let mut node_specs = Vec::new();
+        let mut edge_specs = Vec::new();
+        let provenance = Provenance::new(tool, "", trace_id);
+
+        for func in functions {
+            let mut node_attrs = HashMap::new();
+            node_attrs.insert("tool".to_string(), tool.to_string());
+            node_attrs.insert("return_type".to_string(), func.return_type.clone());
+
+            node_specs.push(NodeSpec {
+                name: func.signature.clone(),
+                node_type: NodeType::new("function"),
+                attributes: node_attrs,
+                source_location: None,
+            });
+
+            for (idx, param) in func.parameters.iter().enumerate() {
+                let param_id = format!("{}#{}:{}", func.signature, idx, param.param_type);
+                let mut param_attrs = HashMap::new();
+                param_attrs.insert("tool".to_string(), tool.to_string());
+
+                node_specs.push(NodeSpec {
+                    name: param_id.clone(),
+                    node_type: NodeType::new("parameter"),
+                    attributes: param_attrs,
+                    source_location: None,
+                });
+
+                edge_specs.push(EdgeSpec {
+                    from_name: func.signature.clone(),
+                    to_name: param_id,
+                    relation: Relation::parameter_to(),
+                    confidence: Confidence::Accurate,
+                    provenance: provenance.clone(),
+                    attributes: HashMap::new(),
+                });
+            }
+
+            for called_name in &func.calls {
+                edge_specs.push(EdgeSpec {
+                    from_name: func.signature.clone(),
+                    to_name: called_name.clone(),
+                    relation: Relation::calls(),
+                    confidence: Confidence::May,
+                    provenance: provenance.clone(),
+                    attributes: HashMap::new(),
+                });
+            }
+        }
+
+        (node_specs, edge_specs)
     }
 
     fn build_jni_return_type_map(

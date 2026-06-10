@@ -134,12 +134,11 @@ impl Executor for JavaExecutor {
         let trace_id = &context.task_id;
         let command = format!("parse java: {}", source_path.display());
 
-        match self.analyzer.parse_java_to_fragments(&source_content, trace_id) {
-            Ok((nodes, edges)) => {
-                let (nodes_added, edges_added) = context.blackboard.merge_fragment(
-                    trace_id,
-                    nodes,
-                    edges,
+        match self.analyzer.parse_java_to_specs(&source_content, trace_id) {
+            Ok((node_specs, edge_specs)) => {
+                let (nodes_added, edges_added) = context.blackboard.merge_batch(
+                    node_specs,
+                    edge_specs,
                 );
 
                 if !context.task_config.source.is_empty() {

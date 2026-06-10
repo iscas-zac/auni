@@ -136,17 +136,16 @@ impl Executor for CppExecutor {
         let command = format!("parse {}: {}", language, source_path.display());
 
         let parse_result = match language.as_str() {
-            "c" => self.analyzer.parse_c_to_fragments(&source_content, trace_id),
-            "cpp" | "c++" => self.analyzer.parse_cpp_to_fragments(&source_content, trace_id),
+            "c" => self.analyzer.parse_c_to_specs(&source_content, trace_id),
+            "cpp" | "c++" => self.analyzer.parse_cpp_to_specs(&source_content, trace_id),
             _ => Err(format!("CppExecutor does not support language '{}'", language)),
         };
 
         match parse_result {
-            Ok((nodes, edges)) => {
-                let (nodes_added, edges_added) = context.blackboard.merge_fragment(
-                    trace_id,
-                    nodes,
-                    edges,
+            Ok((node_specs, edge_specs)) => {
+                let (nodes_added, edges_added) = context.blackboard.merge_batch(
+                    node_specs,
+                    edge_specs,
                 );
 
                 if !context.task_config.source.is_empty() {

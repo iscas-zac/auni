@@ -130,19 +130,18 @@ impl Executor for CfgExecutor {
 
         match cfgs {
             Ok(function_cfgs) => {
-                let mut all_nodes = Vec::new();
-                let mut all_edges = Vec::new();
+                let mut all_node_specs = Vec::new();
+                let mut all_edge_specs = Vec::new();
 
                 for cfg in &function_cfgs {
-                    let (nodes, edges) = cfg.to_fragments(trace_id, "cfg-builder");
-                    all_nodes.extend(nodes);
-                    all_edges.extend(edges);
+                    let (node_specs, edge_specs) = cfg.to_specs(trace_id, "cfg-builder");
+                    all_node_specs.extend(node_specs);
+                    all_edge_specs.extend(edge_specs);
                 }
 
-                let (nodes_added, edges_added) = context.blackboard.merge_fragment(
-                    trace_id,
-                    all_nodes,
-                    all_edges,
+                let (nodes_added, edges_added) = context.blackboard.merge_batch(
+                    all_node_specs,
+                    all_edge_specs,
                 );
 
                 if !context.task_config.source.is_empty() {

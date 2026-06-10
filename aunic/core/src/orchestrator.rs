@@ -93,7 +93,29 @@ pub struct FragmentEdge {
     pub to: String,
     pub relation: String,
     pub confidence: String,
-    pub attributes: std::collections::HashMap<String, String>,
+    pub attributes: HashMap<String, String>,
+}
+
+/// Lightweight node specification for internal tools.
+/// Avoids the overhead of FragmentNode's String-based attributes when
+/// the tool is in-process and can directly construct typed values.
+#[derive(Debug, Clone)]
+pub struct NodeSpec {
+    pub name: String,
+    pub node_type: NodeType,
+    pub attributes: HashMap<String, String>,
+    pub source_location: Option<crate::location::FilePosition>,
+}
+
+/// Lightweight edge specification for internal tools.
+#[derive(Debug, Clone)]
+pub struct EdgeSpec {
+    pub from_name: String,
+    pub to_name: String,
+    pub relation: Relation,
+    pub confidence: Confidence,
+    pub provenance: Provenance,
+    pub attributes: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -276,6 +298,96 @@ impl GlobalBlackboard {
             edge_attrs.remove("tool_version");
 
             self.graph.create_edge_with_attributes(from_id, to_id, relation, confidence, provenance, edge_attrs);
+            edges_added += 1;
+        }
+
+        (nodes_added, edges_added)
+    }
+
+    /// Merge a batch of node/edge specs directly into the graph.
+    /// Used by internal tools that don't need the Fragment serialization layer.
+    /// Skips the String→typed parsing overhead of merge_fragment.
+    pub fn merge_batch(
+        &self,
+        node_specs: Vec<NodeSpec>,
+        edge_specs: Vec<EdgeSpec>,
+    ) -> (usize, usize) {
+        let _timer = crate::perf::ScopeTimer::new(format!(
+            "merge_batch({} nodes, {} edges)",
+            node_specs.len(), edge_specs.len()
+        ));
+        let mut nodes_added = 0usize;
+        let mut edges_added = 0usize;
+
+        for spec in &node_specs {
+            if let Some(existing_id) = self.node_name_to_id.get(&spec.name) {
+                let existing_id = *existing_id;
+                if let Some(mut node) = self.graph.get_node(existing_id) {
+                    if node.node_type.as_str() == "unknown" && spec.node_type.as_str() != "unknown" {
+                        node.node_type = spec.node_type.clone();
+                    }
+                    if let Some(ref loc) = spec.source_location {
+                        node.source_location = Some(loc.clone());
+                    }
+                    for (k, v) in &spec.attributes {
+                        node.attributes.insert(k.clone(), v.clone());
+                    }
+                    self.graph.update_node(node);
+                }
+            } else {
+                let node_id = if let Some(ref loc) = spec.source_location {
+                    self.graph.create_node_with_location(
+                        spec.node_type.clone(),
+                        spec.name.clone(),
+                        loc.clone(),
+                    )
+                } else {
+                    self.graph.create_node(
+                        spec.node_type.clone(),
+                        spec.name.clone(),
+                    )
+                };
+                if let Some(mut node) = self.graph.get_node(node_id) {
+                    for (k, v) in &spec.attributes {
+                        node.attributes.insert(k.clone(), v.clone());
+                    }
+                    self.graph.update_node(node);
+                }
+                self.node_name_to_id.insert(spec.name.clone(), node_id);
+                nodes_added += 1;
+            }
+        }
+
+        for spec in &edge_specs {
+            let from_id = if let Some(id) = self.node_name_to_id.get(&spec.from_name) {
+                *id.value()
+            } else if let Some(existing_id) = self.find_node_id_by_prefix(&format!("{}(", spec.from_name)) {
+                self.node_name_to_id.insert(spec.from_name.clone(), existing_id);
+                existing_id
+            } else {
+                let new_id = self.graph.create_node(NodeType::new("unknown"), spec.from_name.clone());
+                self.node_name_to_id.insert(spec.from_name.clone(), new_id);
+                new_id
+            };
+
+            let to_id = if let Some(id) = self.node_name_to_id.get(&spec.to_name) {
+                *id.value()
+            } else if let Some(existing_id) = self.find_node_id_by_prefix(&format!("{}(", spec.to_name)) {
+                self.node_name_to_id.insert(spec.to_name.clone(), existing_id);
+                existing_id
+            } else {
+                let new_id = self.graph.create_node(NodeType::new("unknown"), spec.to_name.clone());
+                self.node_name_to_id.insert(spec.to_name.clone(), new_id);
+                new_id
+            };
+
+            self.graph.create_edge_with_attributes(
+                from_id, to_id,
+                spec.relation.clone(),
+                spec.confidence,
+                spec.provenance.clone(),
+                spec.attributes.clone(),
+            );
             edges_added += 1;
         }
 
