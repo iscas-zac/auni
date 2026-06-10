@@ -66,7 +66,7 @@ pub fn compute_reachability(
         adj.entry(re.from).or_default().push(re.to);
     }
     for edge in graph.all_edges() {
-        if edge.relation == Relation::FlowTo {
+        if edge.relation == Relation::flow_to() {
             adj.entry(edge.from).or_default().push(edge.to);
         }
     }

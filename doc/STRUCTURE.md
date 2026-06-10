@@ -45,7 +45,6 @@ pub struct NodeType(pub String);
 | `method` | Java 方法 |
 | `basic_block` | 基本块 |
 | `instruction` | 指令 |
-| `cfg_entry` | CFG 入口虚拟节点 |
 | `class` | Java 类 |
 | `field` | Java 字段 |
 | `unknown` | 未确定类型（由 Edge 引用自动创建） |
@@ -132,24 +131,45 @@ JNIEXPORT jstring JNICALL Java_com_example_cfg_PathAnalyzer_dispatchCommand(
 ### Relation
 
 ```rust
-pub enum Relation {
-    PointsTo,       // "pointsto"
-    Calls,          // "calls"
-    ReturnsTo,      // "returns_to"
-    ParameterTo,    // "parameter_to"
-    ArgumentTo,     // "argument_to"
-    FieldAccess,    // "field_access"
-    DataFlow,       // "data_flow"
-    ControlFlow,    // "control_flow"
-    Alias,          // "alias"
-    Contains,       // "contains"
-    References,     // "references"
-    CommandCall,    // "command_call"
-    PortBind,       // "port_bind"
-    PortConnect,    // "port_connect"
-    Custom(u32),    // "custom"
-}
+pub struct Relation(pub String);
 ```
+
+字符串化 newtype，支持任意关系扩展。预定义常量提供标准关系的类型安全访问：
+
+| 常量 | 字符串值 | 含义 |
+|---|---|---|
+| `CALLS` | `"calls"` | 函数/指令调用 |
+| `CONTAINS` | `"contains"` | 包含关系（函数→基本块→指令） |
+| `ENTRY_OF` | `"entry_of"` | 入口标记（基本块→函数） |
+| `EXIT_OF` | `"exit_of"` | 出口标记（基本块→函数） |
+| `POINTS_TO` | `"points_to"` | 指向关系 |
+| `RETURNS_TO` | `"returns_to"` | 返回关系 |
+| `PARAMETER_TO` | `"parameter_to"` | 参数关系 |
+| `ARGUMENT_TO` | `"argument_to"` | 实参关系 |
+| `FIELD_ACCESS` | `"field_access"` | 字段访问 |
+| `DATA_FLOW` | `"data_flow"` | 数据流 |
+| `CONTROL_FLOW` | `"control_flow"` | 通用控制流（保留，用于向后兼容） |
+| `CF_TRUE` | `"cf_true"` | 条件成立时的跳转（if-then） |
+| `CF_FALSE` | `"cf_false"` | 条件不成立时的跳转（if-else） |
+| `CF_UNCONDITIONAL` | `"cf_unconditional"` | 无条件跳转（goto/break/continue） |
+| `CF_SWITCH` | `"cf_switch"` | switch case 跳转 |
+| `CF_DEFAULT` | `"cf_default"` | switch default 跳转 |
+| `CF_RETURN_FROM_CALL` | `"cf_return_from_call"` | 函数调用返回后继续 |
+| `THROWS` | `"throws"` | 抛出异常（Java） |
+| `CATCHES` | `"catches"` | 捕获异常（Java） |
+| `ALIAS` | `"alias"` | 别名 |
+| `REFERENCES` | `"references"` | 引用 |
+| `FLOW_TO` | `"flow_to"` | 流向 |
+| `JNI_BRIDGE` | `"jni_bridge"` | JNI 桥接 |
+| `COMMAND_CALL` | `"command_call"` | 命令调用 |
+| `PORT_BIND` | `"port_bind"` | 端口绑定 |
+| `PORT_CONNECT` | `"port_connect"` | 端口连接 |
+
+便捷构造方法：`Relation::calls()`、`Relation::contains()` 等。
+
+自定义关系可直接构造：`Relation::new("my_custom_relation")`。
+
+`from_name()` 方法处理旧名称兼容（如 `"pointsto"` → `"points_to"`）。
 
 ### Confidence
 
@@ -313,16 +333,16 @@ pub struct FragmentNode {
 }
 ```
 
-**示例** — Java 方法的 cfg_entry FragmentNode：
+**示例** — Java 方法的基本块 FragmentNode：
 
 ```json
 {
-  "id": "processWithFallback(String,int):String__cfg_entry",
-  "node_type": "cfg_entry",
+  "id": "processWithFallback(String,int):String__BB0",
+  "node_type": "basic_block",
   "attributes": {
     "tool": "cfg_builder",
     "function": "processWithFallback(String,int):String",
-    "entry_bb": "processWithFallback(String,int):String__BB0",
+    "label": "entry",
     "source_file": "examples/cfg_path_example/java-src/com/example/cfg/PathAnalyzer.java"
   }
 }
@@ -374,8 +394,7 @@ String result = dispatchCommand(cmd, arg);  // Java native 方法 -> C JNI 函�
 | 键 | 值域 | 出现场景 |
 |---|---|---|
 | `tool` | 工具名 | 所有节点 |
-| `function` | 函数签名 | `cfg_entry`, `basic_block` |
-| `entry_bb` | 入口 BB ID | `cfg_entry` |
+| `function` | 函数签名 | `basic_block` |
 | `label` | BB 标签 | `basic_block` |
 | `kind` | `assign`, `call`, `condition`, `return`, `load`, `store`, `phi`, `other` | `instruction` |
 | `text` | 指令文本 | `instruction` |
@@ -385,7 +404,7 @@ String result = dispatchCommand(cmd, arg);  // Java native 方法 -> C JNI 函�
 | `end_line` | 行号 | `instruction` |
 | `end_column` | 列号 | `instruction` |
 | `end_offset` | 字符偏移 | `instruction` |
-| `source_file` | 源文件路径 | `cfg_entry`, `basic_block`, `instruction` |
+| `source_file` | 源文件路径 | `basic_block`, `instruction` |
 | `native_name` | JNI 原生函数名 | `method`（native 方法） |
 | `return_type` | 返回类型 | `method`, `function` |
 
@@ -655,9 +674,57 @@ pub struct FilePosition {
 
 ## 5. CFG 中间表示
 
-> 源码：`aunic/src/cfg_builder/mod.rs`
+> 源码：`aunic/executors/src/cfg_builder/mod.rs`
 >
 > CFG builder 将源码解析为 FunctionCfg，再通过 `to_fragments()` 转换为 FragmentNode/FragmentEdge 序列。
+
+### CFG 图结构层次
+
+CFG 在全局图中形成三层包含层次，通过 `contains` 边连接：
+
+```
+function/method
+  │
+  ├── contains ──▶ basic_block (BB0)
+  │                   │
+  │                   ├── contains ──▶ instruction (i0_assign)
+  │                   ├── contains ──▶ instruction (i1_call)
+  │                   └── contains ──▶ instruction (i2_condition)
+  │
+  ├── contains ──▶ basic_block (BB1)
+  │                   └── ...
+  └── contains ──▶ basic_block (BB2)
+                      └── ...
+```
+
+**入口/出口标记**（不再使用 `cfg_entry` 伪节点）：
+
+| 关系 | 方向 | 含义 |
+|---|---|---|
+| `contains` | function → basic_block | 函数包含基本块 |
+| `contains` | basic_block → instruction | 基本块包含指令 |
+| `entry_of` | basic_block → function | 标记入口基本块 |
+| `exit_of` | basic_block → function | 标记出口基本块（return/throw/unreachable） |
+| `cf_true` | basic_block → basic_block | 条件成立时跳转 |
+| `cf_false` | basic_block → basic_block | 条件不成立时跳转 |
+| `cf_unconditional` | basic_block → basic_block | 无条件跳转 |
+| `cf_switch` | basic_block → basic_block | switch case 跳转 |
+| `cf_default` | basic_block → basic_block | switch default 跳转 |
+| `cf_return_from_call` | basic_block → basic_block | 函数调用返回后继续 |
+| `throws` | basic_block → function | 抛出异常（Java） |
+| `catches` | basic_block → basic_block | 捕获异常（Java） |
+| `calls` | instruction → function | 指令调用函数 |
+
+**层次查询 API**（`Graph` 方法）：
+
+| 方法 | 说明 |
+|---|---|
+| `children(parent_id, relation)` | 获取指定关系下的子节点列表 |
+| `parent(child_id, relation)` | 获取指定关系下的父节点 |
+| `contains_node(parent_id, child_id)` | 检查直接包含关系 |
+| `entry_block(function_id)` | 获取函数入口基本块 |
+| `exit_blocks(function_id)` | 获取函数出口基本块列表 |
+| `belongs_to(node_id, ancestor_id)` | 沿 contains 链向上查找祖先 |
 
 ### FunctionCfg
 
@@ -768,6 +835,7 @@ pub enum Terminator {
     Branch { condition: String, true_bb: String, false_bb: String },
     Switch { expr: String, cases: Vec<(String, String)>, default: Option<String> },
     Return(Option<String>),
+    Throw { exception_type: String },
     CallReturn { target: String, return_bb: String },
     Unreachable,
 }

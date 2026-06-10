@@ -812,7 +812,7 @@ impl Rule for Rule5dJniReturn {
                 .map(|s| s == "true")
                 .unwrap_or(false);
             let has_jni_edge = ctx.graph.outgoing_edges(node.id).iter()
-                .any(|e| e.relation == Relation::JniBridge);
+                .any(|e| e.relation == Relation::jni_bridge());
             if !is_native_attr && !has_jni_edge {
                 continue;
             }
@@ -822,7 +822,7 @@ impl Rule for Rule5dJniReturn {
             let short_method_name = node.name.rsplit('.').next().unwrap_or(&node.name);
 
             for edge in ctx.graph.outgoing_edges(node.id) {
-                if edge.relation != Relation::JniBridge {
+                if edge.relation != Relation::jni_bridge() {
                     continue;
                 }
 
@@ -861,7 +861,7 @@ impl Rule for Rule5dJniReturn {
                     }
 
                     for jni_edge in ctx.graph.outgoing_edges(jni_bridge.id) {
-                        if jni_edge.relation != Relation::JniBridge {
+                        if jni_edge.relation != Relation::jni_bridge() {
                             continue;
                         }
                         if let Some(c_impl) = ctx.graph.get_node(jni_edge.to) {
@@ -918,7 +918,7 @@ impl Rule for Rule6JniParamPass {
                 .map(|s| s == "true")
                 .unwrap_or(false);
             let has_jni_edge = ctx.graph.outgoing_edges(node.id).iter()
-                .any(|e| e.relation == Relation::JniBridge);
+                .any(|e| e.relation == Relation::jni_bridge());
             if !is_native_attr && !has_jni_edge {
                 continue;
             }
@@ -935,7 +935,7 @@ impl Rule for Rule6JniParamPass {
                 let text = instr.attributes.get("text").map(|s| s.as_str()).unwrap_or("");
 
                 let has_calls_edge = ctx.graph.outgoing_edges(instr.id).iter()
-                    .any(|e| e.relation == Relation::Calls && e.to == node.id);
+                    .any(|e| e.relation == Relation::calls() && e.to == node.id);
 
                 if kind == "assign" {
                     if !contains_call(text) {
@@ -951,7 +951,7 @@ impl Rule for Rule6JniParamPass {
                             .any(|n| {
                                 find_parent_method_name(ctx.graph, n.id) == parent &&
                                 ctx.graph.outgoing_edges(n.id).iter()
-                                    .any(|e| e.relation == Relation::Calls && e.to == node.id)
+                                    .any(|e| e.relation == Relation::calls() && e.to == node.id)
                             })
                     } else {
                         true
@@ -981,7 +981,7 @@ impl Rule for Rule6JniParamPass {
             }
 
             for edge in ctx.graph.outgoing_edges(node.id) {
-                if edge.relation != Relation::JniBridge {
+                if edge.relation != Relation::jni_bridge() {
                     continue;
                 }
                 if let Some(jni_bridge) = ctx.graph.get_node(edge.to) {

@@ -555,7 +555,7 @@ impl CppSourceAnalyzer {
             graph.create_edge(
                 node_id,
                 return_node,
-                Relation::ReturnsTo,
+                Relation::returns_to(),
                 Confidence::Accurate,
                 provenance,
             );

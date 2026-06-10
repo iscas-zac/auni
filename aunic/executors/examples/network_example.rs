@@ -114,10 +114,10 @@ fn main() {
 
     println!("\n=== Step 5: Analyze edge types ===");
 
-    let call_edges = graph.find_edges_by_relation(Relation::Calls);
+    let call_edges = graph.find_edges_by_relation(Relation::calls());
     println!("  'calls' edges: {}", call_edges.len());
 
-    let command_call_edges = graph.find_edges_by_relation(Relation::CommandCall);
+    let command_call_edges = graph.find_edges_by_relation(Relation::command_call());
     println!("  'command_call' edges: {}", command_call_edges.len());
     for edge in &command_call_edges {
         let from_name = graph.get_node(edge.from).map(|n| n.name.clone()).unwrap_or_default();
@@ -125,7 +125,7 @@ fn main() {
         println!("    {} --command_call--> {} [{}]", from_name, to_name, edge.confidence.as_str());
     }
 
-    let port_bind_edges = graph.find_edges_by_relation(Relation::PortBind);
+    let port_bind_edges = graph.find_edges_by_relation(Relation::port_bind());
     println!("  'port_bind' edges: {}", port_bind_edges.len());
     for edge in &port_bind_edges {
         let from_name = graph.get_node(edge.from).map(|n| n.name.clone()).unwrap_or_default();
@@ -133,7 +133,7 @@ fn main() {
         println!("    {} --port_bind--> {} [{}]", from_name, to_name, edge.confidence.as_str());
     }
 
-    let port_connect_edges = graph.find_edges_by_relation(Relation::PortConnect);
+    let port_connect_edges = graph.find_edges_by_relation(Relation::port_connect());
     println!("  'port_connect' edges: {}", port_connect_edges.len());
     for edge in &port_connect_edges {
         let from_name = graph.get_node(edge.from).map(|n| n.name.clone()).unwrap_or_default();
@@ -206,11 +206,11 @@ fn main() {
             let port_nodes = graph.find_nodes_by_name(port_name);
             if let Some(port_node) = port_nodes.first() {
                 let binders: Vec<String> = graph.incoming_edges(port_node.id).iter()
-                    .filter(|e| e.relation == Relation::PortBind)
+                    .filter(|e| e.relation == Relation::port_bind())
                     .filter_map(|e| graph.get_node(e.from).map(|n| n.name.split('(').next().unwrap_or(&n.name).to_string()))
                     .collect();
                 let connectors: Vec<String> = graph.incoming_edges(port_node.id).iter()
-                    .filter(|e| e.relation == Relation::PortConnect)
+                    .filter(|e| e.relation == Relation::port_connect())
                     .filter_map(|e| graph.get_node(e.from).map(|n| n.name.split('(').next().unwrap_or(&n.name).to_string()))
                     .collect();
                 println!("    Port {}: bound by [{}], connected by [{}]",

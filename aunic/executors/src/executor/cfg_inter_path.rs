@@ -234,13 +234,13 @@ impl CfgInterPath {
         }
 
         for edge in graph.outgoing_edges(state.current_bb) {
-            if edge.relation == aunic::graph::Relation::Contains {
+            if edge.relation == aunic::graph::Relation::contains() {
                 if let Some(instr_node) = graph.get_node(edge.to) {
                     if instr_node.node_type.as_str() == "instruction" {
                         let kind = instr_node.attributes.get("kind").map(|s| s.as_str()).unwrap_or("");
                         if kind == "call" {
                             for call_edge in graph.outgoing_edges(edge.to) {
-                                if call_edge.relation == aunic::graph::Relation::Calls {
+                                if call_edge.relation == aunic::graph::Relation::calls() {
                                     if let Some(called) = graph.get_node(call_edge.to) {
                                         let called_short = called.name.split('(').next().unwrap_or(&called.name);
                                         if called_short == target_short || called.name.starts_with(target_short) {

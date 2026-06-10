@@ -215,7 +215,7 @@ fn main() {
                                     id
                                 };
                                 
-                                graph.create_edge(caller_id, callee_id, Relation::Calls, Confidence::Accurate, prov.clone());
+                                graph.create_edge(caller_id, callee_id, Relation::calls(), Confidence::Accurate, prov.clone());
                             }
                             
                             log::info!(target: "aunic::taie", "Analyzed {} callees for method: {}", callees.len(), method_signature);

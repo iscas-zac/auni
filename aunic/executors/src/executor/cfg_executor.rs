@@ -29,10 +29,10 @@ impl CfgExecutor {
             ],
             outputs: vec![
                 DataDescriptor::new("cfg_nodes", DataType::GraphNodes {
-                    node_types: vec!["basic_block".to_string(), "instruction".to_string(), "cfg_entry".to_string()],
+                    node_types: vec!["basic_block".to_string(), "instruction".to_string()],
                 }),
                 DataDescriptor::new("cfg_edges", DataType::GraphEdges {
-                    relations: vec!["control_flow".to_string(), "data_flow".to_string(), "contains".to_string(), "calls".to_string()],
+                    relations: vec!["cf_true".to_string(), "cf_false".to_string(), "cf_unconditional".to_string(), "cf_switch".to_string(), "cf_default".to_string(), "cf_return_from_call".to_string(), "data_flow".to_string(), "contains".to_string(), "calls".to_string(), "entry_of".to_string(), "exit_of".to_string(), "throws".to_string(), "catches".to_string()],
                 }),
             ],
             incremental: true,

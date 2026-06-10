@@ -223,6 +223,27 @@ impl JavaCfgBuilder {
                     let bb_id = current_bb.id.clone();
                     blocks.insert(bb_id, std::mem::replace(current_bb, Self::new_bb(ctx, func_sig, "after_return")));
                 }
+                "throw_statement" => {
+                    Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
+                    let text = node_text(child, source);
+                    let instr_id = ctx.next_instr_id(func_sig, "throw");
+                    current_bb.instructions.push(Instruction {
+                        id: instr_id,
+                        kind: InstructionKind::Other,
+                        text,
+                        location: Some(node_location(child, file_id)),
+                    });
+                    let exception_type = {
+                        let mut c = child.walk();
+                        child.children(&mut c)
+                            .find(|n| n.kind() == "object_creation_expression" || n.kind() == "identifier" || n.kind() == "field_access" || n.kind() == "method_invocation")
+                            .map(|n| node_text(n, source))
+                            .unwrap_or_else(|| "Unknown".to_string())
+                    };
+                    current_bb.terminator = Terminator::Throw { exception_type };
+                    let bb_id = current_bb.id.clone();
+                    blocks.insert(bb_id, std::mem::replace(current_bb, Self::new_bb(ctx, func_sig, "after_throw")));
+                }
                 "block" => {
                     Self::process_block(child, source, file_id, ctx, func_sig, current_bb, blocks);
                 }

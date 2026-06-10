@@ -331,7 +331,7 @@ pub fn extract_branch_decisions(graph: &Graph, path: &CfgPath) -> Vec<BranchDeci
         let condition_instr = find_condition_instruction(graph, from_id, path);
 
         for edge in graph.outgoing_edges(from_id) {
-            if edge.relation != Relation::ControlFlow {
+            if edge.relation != Relation::control_flow() {
                 continue;
             }
             let to_node = match graph.get_node(edge.to) {
@@ -404,7 +404,7 @@ fn find_condition_instruction(
     }
 
     for edge in graph.outgoing_edges(bb_id) {
-        if edge.relation != Relation::Contains {
+        if edge.relation != Relation::contains() {
             continue;
         }
         let child = graph.get_node(edge.to)?;

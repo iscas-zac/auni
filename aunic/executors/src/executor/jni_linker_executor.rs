@@ -128,7 +128,7 @@ impl Executor for JniLinkerExecutor {
                 graph.create_edge(
                     *method_id,
                     *func_id,
-                    Relation::JniBridge,
+                    Relation::jni_bridge(),
                     Confidence::Must,
                     provenance.clone(),
                 );
@@ -138,7 +138,7 @@ impl Executor for JniLinkerExecutor {
                     graph.create_edge(
                         *func_id,
                         llvm_impl_id,
-                        Relation::JniBridge,
+                        Relation::jni_bridge(),
                         Confidence::Must,
                         provenance.clone(),
                     );

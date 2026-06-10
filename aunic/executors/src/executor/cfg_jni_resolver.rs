@@ -56,7 +56,7 @@ impl CfgJniResolver {
     pub fn follow_jni_calls(&self, graph: &Graph, node_id: NodeId) -> Vec<NodeId> {
         let mut jni_targets = Vec::new();
         for edge in graph.outgoing_edges(node_id) {
-            if edge.relation == Relation::Calls {
+            if edge.relation == Relation::calls() {
                 if let Some(target) = graph.get_node(edge.to) {
                     if target.node_type.as_str() == "function" && target.name.starts_with("Java_") {
                         jni_targets.push(edge.to);
@@ -70,8 +70,8 @@ impl CfgJniResolver {
     /// 尝试解析一个函数节点的入口基本块
     ///
     /// 按以下优先级查找：
-    /// 1. 函数 → cfg_entry → 包含 `_entry` 或 `__BB0_` 的 BB
-    /// 2. 函数 → cfg_entry → 第一个 BB（兜底）
+    /// 1. 函数 → entry_of 边标记的入口 BB
+    /// 2. 函数 → contains → 包含 `__BB0_` 的 BB（兜底）
     /// 3. 函数 → 直接包含的名称以 `__BB0_` 开头的 BB
     ///
     /// # 输入
@@ -86,50 +86,36 @@ impl CfgJniResolver {
     /// ```ignore
     /// // Java 函数 processWithFallback
     /// try_resolve_entry_bb(graph, process_with_fallback_id)
-    /// // → Some(NodeId(15))  // processWithFallback__cfg_entry → processWithFallback__BB0
+    /// // → Some(NodeId(15))  // processWithFallback__BB0
     ///
     /// // C JNI 函数 Java_com_example_cfg_PathAnalyzer_dispatchCommand
     /// try_resolve_entry_bb(graph, jni_dispatch_id)
     /// // → Some(NodeId(25))  // Java_..._dispatchCommand__BB0
     /// ```
     pub fn try_resolve_entry_bb(&self, graph: &Graph, func_id: NodeId) -> Option<NodeId> {
-        let func_name = graph.get_node(func_id)?.name.clone();
+        // First: try using the entry_of relation (new style)
+        if let Some(entry_bb) = graph.entry_block(func_id) {
+            return Some(entry_bb);
+        }
 
-        let cfg_entry_name = format!("{}__cfg_entry", func_name);
+        // Fallback: look for basic_block children with BB0 in name
+        let func_name = graph.get_node(func_id)?.name.clone();
+        let prefix = format!("{}__BB0_", func_name);
         for edge in graph.outgoing_edges(func_id) {
-            if edge.relation == Relation::Contains {
+            if edge.relation == Relation::contains() {
                 if let Some(child) = graph.get_node(edge.to) {
-                    if child.node_type.as_str() == "cfg_entry" || child.name == cfg_entry_name {
-                        for inner_edge in graph.outgoing_edges(edge.to) {
-                            if inner_edge.relation == Relation::Contains {
-                                if let Some(bb) = graph.get_node(inner_edge.to) {
-                                    if bb.node_type.as_str() == "basic_block" {
-                                        if bb.name.contains("_entry") || bb.name.contains("__BB0_") {
-                                            return Some(inner_edge.to);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        for inner_edge in graph.outgoing_edges(edge.to) {
-                            if inner_edge.relation == Relation::Contains {
-                                if let Some(bb) = graph.get_node(inner_edge.to) {
-                                    if bb.node_type.as_str() == "basic_block" {
-                                        return Some(inner_edge.to);
-                                    }
-                                }
-                            }
-                        }
+                    if child.node_type.as_str() == "basic_block" && child.name.starts_with(&prefix) {
+                        return Some(edge.to);
                     }
                 }
             }
         }
 
-        let prefix = format!("{}__BB0_", func_name);
+        // Last resort: return first basic_block child
         for edge in graph.outgoing_edges(func_id) {
-            if edge.relation == Relation::Contains {
+            if edge.relation == Relation::contains() {
                 if let Some(child) = graph.get_node(edge.to) {
-                    if child.node_type.as_str() == "basic_block" && child.name.starts_with(&prefix) {
+                    if child.node_type.as_str() == "basic_block" {
                         return Some(edge.to);
                     }
                 }
@@ -263,7 +249,7 @@ impl CfgJniResolver {
         let mut targets = Vec::new();
         let mut seen = HashSet::new();
         for bb_edge in graph.outgoing_edges(bb_id) {
-            if bb_edge.relation != Relation::Contains {
+            if bb_edge.relation != Relation::contains() {
                 continue;
             }
             if let Some(instr_node) = graph.get_node(bb_edge.to) {
@@ -275,7 +261,7 @@ impl CfgJniResolver {
                     continue;
                 }
                 for call_edge in graph.outgoing_edges(bb_edge.to) {
-                    if call_edge.relation == Relation::Calls {
+                    if call_edge.relation == Relation::calls() {
                         if seen.insert(call_edge.to) {
                             targets.push((bb_edge.to, call_edge.to));
                         }

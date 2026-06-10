@@ -104,7 +104,7 @@ impl JavaSourceAnalyzer {
                         graph.create_edge(
                             method_node_id,
                             param_node_id,
-                            Relation::ParameterTo,
+                            Relation::parameter_to(),
                             Confidence::Accurate,
                             provenance,
                         );
@@ -298,7 +298,7 @@ impl JavaSourceAnalyzer {
             graph.create_edge(
                 node_id,
                 return_node,
-                Relation::ReturnsTo,
+                Relation::returns_to(),
                 Confidence::Accurate,
                 provenance.clone(),
             );
@@ -526,7 +526,7 @@ impl AnalysisTask for JavaSourceAnalysisTask {
                     graph.create_edge(
                         method_node_id,
                         return_node_id,
-                        Relation::ReturnsTo,
+                        Relation::returns_to(),
                         Confidence::Accurate,
                         provenance.clone(),
                     );
@@ -555,7 +555,7 @@ impl AnalysisTask for JavaSourceAnalysisTask {
                     graph.create_edge(
                         method_node_id,
                         param_node_id,
-                        Relation::ParameterTo,
+                        Relation::parameter_to(),
                         Confidence::Accurate,
                         provenance.clone(),
                     );
@@ -577,7 +577,7 @@ impl AnalysisTask for JavaSourceAnalysisTask {
                     graph.create_edge(
                         method_node_id,
                         called_node_id,
-                        Relation::Calls,
+                        Relation::calls(),
                         Confidence::May,
                         provenance.clone(),
                     );

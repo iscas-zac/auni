@@ -6,7 +6,7 @@ pub fn get_source_file(graph: &Graph, node_id: NodeId) -> String {
             return sf.clone();
         }
         for edge in graph.incoming_edges(node_id) {
-            if edge.relation == Relation::Contains {
+            if edge.relation == Relation::contains() {
                 let sf = get_source_file(graph, edge.from);
                 if !sf.is_empty() {
                     return sf;
@@ -30,7 +30,7 @@ pub fn get_line_1indexed(graph: &Graph, node_id: NodeId) -> i32 {
             return line_0 + 1;
         }
         for edge in graph.outgoing_edges(node_id) {
-            if edge.relation == Relation::Contains {
+            if edge.relation == Relation::contains() {
                 let child_line = get_line_1indexed(graph, edge.to);
                 if child_line > 0 {
                     return child_line;
@@ -43,7 +43,7 @@ pub fn get_line_1indexed(graph: &Graph, node_id: NodeId) -> i32 {
 
 pub fn find_parent_method_name(graph: &Graph, node_id: NodeId) -> String {
     for edge in graph.incoming_edges(node_id) {
-        if edge.relation == Relation::Contains {
+        if edge.relation == Relation::contains() {
             if let Some(parent) = graph.get_node(edge.from) {
                 if parent.node_type.as_str() == "method" || parent.node_type.as_str() == "function" {
                     return parent.name.clone();
@@ -61,7 +61,7 @@ pub fn find_parent_method_name(graph: &Graph, node_id: NodeId) -> String {
 pub fn get_formal_parameters(graph: &Graph, method_id: NodeId) -> Vec<NodeId> {
     let mut params = Vec::new();
     for edge in graph.outgoing_edges(method_id) {
-        if edge.relation == Relation::ParameterTo {
+        if edge.relation == Relation::parameter_to() {
             params.push(edge.to);
         }
     }
@@ -72,7 +72,7 @@ pub fn get_function_instructions(graph: &Graph, func_id: NodeId) -> Vec<aunic::g
     let mut instrs = Vec::new();
     let instr_type = NodeType::new("instruction");
     for edge in graph.outgoing_edges(func_id) {
-        if edge.relation == Relation::Contains {
+        if edge.relation == Relation::contains() {
             let child = graph.get_node(edge.to);
             if let Some(child_node) = child {
                 if child_node.node_type == instr_type {
@@ -93,7 +93,7 @@ fn collect_instructions_recursive(
 ) {
     let instr_type = NodeType::new("instruction");
     for edge in graph.outgoing_edges(node_id) {
-        if edge.relation == Relation::Contains {
+        if edge.relation == Relation::contains() {
             let child = graph.get_node(edge.to);
             if let Some(child_node) = child {
                 if child_node.node_type == instr_type {
@@ -134,7 +134,7 @@ pub fn find_or_create_alloc_site(
 pub fn find_callees(graph: &Graph, call_instr_id: NodeId) -> Vec<String> {
     let mut callees = Vec::new();
     for edge in graph.outgoing_edges(call_instr_id) {
-        if edge.relation == Relation::Calls {
+        if edge.relation == Relation::calls() {
             if let Some(callee) = graph.get_node(edge.to) {
                 callees.push(callee.name.clone());
             }
@@ -192,7 +192,7 @@ pub fn find_callee_return_node(
             .and_then(|n| n.attributes.get("is_native").cloned())
             .unwrap_or_default() == "true";
         let has_jni_edge = graph.outgoing_edges(callee_id).iter()
-            .any(|e| e.relation == Relation::JniBridge);
+            .any(|e| e.relation == Relation::jni_bridge());
 
         if is_native_attr || has_jni_edge {
             return Some(callee_id);
@@ -360,7 +360,7 @@ pub fn get_node_flowto_targets(
 ) -> Vec<NodeId> {
     let mut targets = Vec::new();
     for edge in graph.outgoing_edges(node_id) {
-        if edge.relation == Relation::FlowTo {
+        if edge.relation == Relation::flow_to() {
             targets.push(edge.to);
         }
     }
@@ -403,7 +403,7 @@ pub fn infer_argument_node(
                                     }
                                 }
                                 for edge in graph.outgoing_edges(node.id) {
-                                    if edge.relation == Relation::FlowTo {
+                                    if edge.relation == Relation::flow_to() {
                                         return Some(edge.to);
                                     }
                                 }
@@ -538,7 +538,7 @@ pub fn resolve_var_node(
                         }
                     }
                     for gedge in graph.outgoing_edges(instr_node.id) {
-                        if gedge.relation == Relation::FlowTo {
+                        if gedge.relation == Relation::flow_to() {
                             return Some(gedge.to);
                         }
                     }
@@ -556,7 +556,7 @@ pub fn resolve_var_node(
             continue;
         }
         for edge in graph.outgoing_edges(parent_node.id) {
-            if edge.relation != Relation::ParameterTo {
+            if edge.relation != Relation::parameter_to() {
                 continue;
             }
             if let Some(param_node) = graph.get_node(edge.to) {

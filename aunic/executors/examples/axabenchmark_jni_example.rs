@@ -97,7 +97,7 @@ fn main() {
         println!("    - {}", node.name);
     }
 
-    let calls_edges = graph.find_edges_by_relation(aunic::Relation::Calls);
+    let calls_edges = graph.find_edges_by_relation(aunic::Relation::calls());
     let cross_lang_calls: Vec<_> = calls_edges.iter()
         .filter(|edge| {
             let from_type = graph.get_node(edge.from).map(|n| n.node_type.as_str().to_string()).unwrap_or_default();
@@ -134,7 +134,7 @@ fn main() {
         }
     }
     if total_details == 0 {
-        let pointsto_edges = graph.find_edges_by_relation(aunic::Relation::PointsTo);
+        let pointsto_edges = graph.find_edges_by_relation(aunic::Relation::points_to());
         println!("  PointsTo edges ({}):", pointsto_edges.len());
         for edge in &pointsto_edges {
             let from_name = graph.get_node(edge.from).map(|n| n.name.clone()).unwrap_or_else(|| format!("{:?}", edge.from));

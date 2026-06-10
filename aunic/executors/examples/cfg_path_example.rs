@@ -125,7 +125,7 @@ fn main() {
         println!("    ... ({} more)", instr_nodes.len() - 15);
     }
 
-    let cf_edges = graph.find_edges_by_relation(aunic::Relation::ControlFlow);
+    let cf_edges = graph.find_edges_by_relation(aunic::Relation::control_flow());
     println!("  Control flow edges: {}", cf_edges.len());
 
     println!("\n=== Step 5: Call-graph level path search (existing) ===");
@@ -223,7 +223,7 @@ fn main() {
     println!("=== Step 7: Diagnose graph structure for interprocedural search ===");
     println!();
 
-    let calls_edges = graph.find_edges_by_relation(aunic::Relation::Calls);
+    let calls_edges = graph.find_edges_by_relation(aunic::Relation::calls());
     println!("  All 'calls' edges ({}):", calls_edges.len());
     for edge in &calls_edges {
         let from_name = graph.get_node(edge.from).map(|n| n.name.clone()).unwrap_or_else(|| format!("{:?}", edge.from));
@@ -278,7 +278,7 @@ fn main() {
     for node in &func_nodes {
         println!("    Function: {}", node.name);
         for edge in graph.outgoing_edges(node.id) {
-            if edge.relation == aunic::Relation::Contains {
+            if edge.relation == aunic::Relation::contains() {
                 let child_name = graph.get_node(edge.to).map(|n| format!("{} [{}]", n.name, n.node_type.as_str())).unwrap_or_default();
                 println!("      contains: {}", child_name);
             }

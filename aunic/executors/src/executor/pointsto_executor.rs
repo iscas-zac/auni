@@ -179,7 +179,7 @@ impl Executor for PointsToExecutor {
 
         let mut flow_edges_added = 0;
         for fe in &flow_edges {
-            graph.create_edge(fe.from, fe.to, Relation::FlowTo, fe.confidence, provenance.clone());
+            graph.create_edge(fe.from, fe.to, Relation::flow_to(), fe.confidence, provenance.clone());
             flow_edges_added += 1;
         }
         log::info!("[pointsto] === {} FlowTo edges added ===", flow_edges_added);

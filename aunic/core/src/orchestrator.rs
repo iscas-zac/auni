@@ -361,23 +361,7 @@ impl GlobalBlackboard {
 }
 
 fn parse_relation(s: &str) -> Relation {
-    match s {
-        "calls" => Relation::Calls,
-        "points_to" | "pointsto" => Relation::PointsTo,
-        "returns_to" => Relation::ReturnsTo,
-        "parameter_to" => Relation::ParameterTo,
-        "argument_to" => Relation::ArgumentTo,
-        "field_access" => Relation::FieldAccess,
-        "data_flow" => Relation::DataFlow,
-        "control_flow" => Relation::ControlFlow,
-        "alias" => Relation::Alias,
-        "contains" => Relation::Contains,
-        "references" => Relation::References,
-        "command_call" => Relation::CommandCall,
-        "port_bind" => Relation::PortBind,
-        "port_connect" => Relation::PortConnect,
-        _ => Relation::Custom(0),
-    }
+    Relation::from_name(s)
 }
 
 fn parse_confidence(s: &str) -> Confidence {

@@ -82,49 +82,124 @@ impl Node {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Relation {
-    PointsTo,
-    Calls,
-    ReturnsTo,
-    ParameterTo,
-    ArgumentTo,
-    FieldAccess,
-    DataFlow,
-    ControlFlow,
-    Alias,
-    Contains,
-    References,
-    CommandCall,
-    PortBind,
-    PortConnect,
-    JniBridge,
-    FlowTo,
-    Custom(u32),
-}
+/// Relation represents the semantic relationship between two nodes.
+/// Implemented as a newtype over String to allow custom relations without code changes.
+/// Predefined constants cover the standard set; users can create arbitrary relations
+/// via `Relation::new("my_relation")`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Relation(pub String);
 
 impl Relation {
-    pub fn as_str(&self) -> &str {
-        match self {
-            Relation::PointsTo => "pointsto",
-            Relation::Calls => "calls",
-            Relation::ReturnsTo => "returns_to",
-            Relation::ParameterTo => "parameter_to",
-            Relation::ArgumentTo => "argument_to",
-            Relation::FieldAccess => "field_access",
-            Relation::DataFlow => "data_flow",
-            Relation::ControlFlow => "control_flow",
-            Relation::Alias => "alias",
-            Relation::Contains => "contains",
-            Relation::References => "references",
-            Relation::CommandCall => "command_call",
-            Relation::PortBind => "port_bind",
-            Relation::PortConnect => "port_connect",
-            Relation::JniBridge => "jni_bridge",
-            Relation::FlowTo => "flow_to",
-            Relation::Custom(_id) => "custom",
-        }
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
     }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for Relation {
+    fn from(s: &str) -> Self {
+        Self(s.to_string())
+    }
+}
+
+impl From<String> for Relation {
+    fn from(s: String) -> Self {
+        Self(s)
+    }
+}
+
+impl std::fmt::Display for Relation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+// Predefined relation constants
+impl Relation {
+    // Data / pointer relations
+    pub const POINTS_TO: &'static str = "points_to";
+    pub const FLOW_TO: &'static str = "flow_to";
+    pub const ALIAS: &'static str = "alias";
+    pub const DATA_FLOW: &'static str = "data_flow";
+
+    // Call relations
+    pub const CALLS: &'static str = "calls";
+    pub const RETURNS_TO: &'static str = "returns_to";
+
+    // Parameter / argument relations
+    pub const PARAMETER_TO: &'static str = "parameter_to";
+    pub const ARGUMENT_TO: &'static str = "argument_to";
+
+    // Access relations
+    pub const FIELD_ACCESS: &'static str = "field_access";
+    pub const REFERENCES: &'static str = "references";
+
+    // Structural / containment relations
+    pub const CONTAINS: &'static str = "contains";
+    pub const ENTRY_OF: &'static str = "entry_of";
+    pub const EXIT_OF: &'static str = "exit_of";
+
+    // Control flow relations
+    pub const CONTROL_FLOW: &'static str = "control_flow";
+    pub const CF_TRUE: &'static str = "cf_true";
+    pub const CF_FALSE: &'static str = "cf_false";
+    pub const CF_UNCONDITIONAL: &'static str = "cf_unconditional";
+    pub const CF_SWITCH: &'static str = "cf_switch";
+    pub const CF_DEFAULT: &'static str = "cf_default";
+    pub const CF_RETURN_FROM_CALL: &'static str = "cf_return_from_call";
+
+    // Exception flow relations (Java)
+    pub const THROWS: &'static str = "throws";
+    pub const CATCHES: &'static str = "catches";
+
+    // JNI / cross-language relations
+    pub const JNI_BRIDGE: &'static str = "jni_bridge";
+
+    // Network / command relations
+    pub const COMMAND_CALL: &'static str = "command_call";
+    pub const PORT_BIND: &'static str = "port_bind";
+    pub const PORT_CONNECT: &'static str = "port_connect";
+
+    /// Parse a relation name string. Returns a Relation with the given name.
+    /// For backward compatibility, recognizes legacy names.
+    pub fn from_name(name: &str) -> Self {
+        let normalized = match name {
+            "pointsto" => "points_to",
+            other => other,
+        };
+        Self::new(normalized)
+    }
+
+    // Convenience constructors from static names
+    pub fn calls() -> Self { Self::new(Self::CALLS) }
+    pub fn contains() -> Self { Self::new(Self::CONTAINS) }
+    pub fn control_flow() -> Self { Self::new(Self::CONTROL_FLOW) }
+    pub fn cf_true() -> Self { Self::new(Self::CF_TRUE) }
+    pub fn cf_false() -> Self { Self::new(Self::CF_FALSE) }
+    pub fn cf_unconditional() -> Self { Self::new(Self::CF_UNCONDITIONAL) }
+    pub fn cf_switch() -> Self { Self::new(Self::CF_SWITCH) }
+    pub fn cf_default() -> Self { Self::new(Self::CF_DEFAULT) }
+    pub fn cf_return_from_call() -> Self { Self::new(Self::CF_RETURN_FROM_CALL) }
+    pub fn throws() -> Self { Self::new(Self::THROWS) }
+    pub fn catches() -> Self { Self::new(Self::CATCHES) }
+    pub fn points_to() -> Self { Self::new(Self::POINTS_TO) }
+    pub fn flow_to() -> Self { Self::new(Self::FLOW_TO) }
+    pub fn data_flow() -> Self { Self::new(Self::DATA_FLOW) }
+    pub fn parameter_to() -> Self { Self::new(Self::PARAMETER_TO) }
+    pub fn argument_to() -> Self { Self::new(Self::ARGUMENT_TO) }
+    pub fn returns_to() -> Self { Self::new(Self::RETURNS_TO) }
+    pub fn field_access() -> Self { Self::new(Self::FIELD_ACCESS) }
+    pub fn alias() -> Self { Self::new(Self::ALIAS) }
+    pub fn references() -> Self { Self::new(Self::REFERENCES) }
+    pub fn jni_bridge() -> Self { Self::new(Self::JNI_BRIDGE) }
+    pub fn command_call() -> Self { Self::new(Self::COMMAND_CALL) }
+    pub fn port_bind() -> Self { Self::new(Self::PORT_BIND) }
+    pub fn port_connect() -> Self { Self::new(Self::PORT_CONNECT) }
+    pub fn entry_of() -> Self { Self::new(Self::ENTRY_OF) }
+    pub fn exit_of() -> Self { Self::new(Self::EXIT_OF) }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -731,6 +806,116 @@ impl Graph {
             .collect()
     }
 
+    // ── Hierarchy / Containment API ──
+
+    /// Get all children of a node connected by a specific relation (e.g., contains).
+    pub fn children(&self, parent_id: NodeId, relation: &Relation) -> Vec<NodeId> {
+        self.outgoing
+            .get(&parent_id)
+            .map(|adj| {
+                adj.iter()
+                    .filter(|(_, eid)| {
+                        self.edges.get(eid).map(|e| &e.relation == relation).unwrap_or(false)
+                    })
+                    .map(|(nid, _)| *nid)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Get the parent of a node connected by a specific relation (e.g., contains).
+    /// Returns the first matching parent, since a node typically has one parent per relation.
+    pub fn parent(&self, child_id: NodeId, relation: &Relation) -> Option<NodeId> {
+        self.incoming
+            .get(&child_id)
+            .and_then(|adj| {
+                adj.iter()
+                    .find(|(_, eid)| {
+                        self.edges.get(eid).map(|e| &e.relation == relation).unwrap_or(false)
+                    })
+                    .map(|(nid, _)| *nid)
+            })
+    }
+
+    /// Check if `parent_id` contains `child_id` via the `contains` relation.
+    pub fn contains_node(&self, parent_id: NodeId, child_id: NodeId) -> bool {
+        self.outgoing
+            .get(&parent_id)
+            .map(|adj| {
+                adj.iter().any(|(nid, eid)| {
+                    *nid == child_id &&
+                    self.edges.get(eid).map(|e| e.relation.0 == Relation::CONTAINS).unwrap_or(false)
+                })
+            })
+            .unwrap_or(false)
+    }
+
+    /// Get the entry block of a function/method.
+    /// Looks for a `contains` edge from the function to a basic_block
+    /// that also has an `entry_of` edge back to the function.
+    pub fn entry_block(&self, function_id: NodeId) -> Option<NodeId> {
+        let contains_rel = Relation::contains();
+        let children = self.children(function_id, &contains_rel);
+        for child_id in children {
+            if let Some(edges) = self.incoming.get(&child_id) {
+                for (_, eid) in edges.iter() {
+                    if let Some(e) = self.edges.get(eid) {
+                        if e.relation.0 == Relation::ENTRY_OF && e.from == child_id && e.to == function_id {
+                            return Some(child_id);
+                        }
+                    }
+                }
+            }
+        }
+        // Fallback: return the first basic_block child
+        for child_id in self.children(function_id, &contains_rel) {
+            if let Some(node) = self.get_node(child_id) {
+                if node.node_type.as_str() == "basic_block" {
+                    return Some(child_id);
+                }
+            }
+        }
+        None
+    }
+
+    /// Get the exit block(s) of a function/method.
+    pub fn exit_blocks(&self, function_id: NodeId) -> Vec<NodeId> {
+        let contains_rel = Relation::contains();
+        let children = self.children(function_id, &contains_rel);
+        let mut exits = Vec::new();
+        for child_id in children {
+            if let Some(edges) = self.incoming.get(&child_id) {
+                for (_, eid) in edges.iter() {
+                    if let Some(e) = self.edges.get(eid) {
+                        if e.relation.0 == Relation::EXIT_OF && e.from == child_id && e.to == function_id {
+                            exits.push(child_id);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        exits
+    }
+
+    /// Check if a node belongs to a specific parent via the `contains` relation.
+    /// Walks up the containment hierarchy.
+    pub fn belongs_to(&self, node_id: NodeId, ancestor_id: NodeId) -> bool {
+        let contains_rel = Relation::contains();
+        let mut current = node_id;
+        let mut visited = HashSet::new();
+        while let Some(parent_id) = self.parent(current, &contains_rel) {
+            if parent_id == ancestor_id {
+                return true;
+            }
+            if !visited.insert(parent_id) {
+                break; // cycle detection
+            }
+            current = parent_id;
+        }
+        false
+    }
+
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }
@@ -1041,9 +1226,9 @@ mod tests {
 
     #[test]
     fn test_relation() {
-        assert_eq!(Relation::PointsTo.as_str(), "pointsto");
-        assert_eq!(Relation::Calls.as_str(), "calls");
-        assert_eq!(Relation::Custom(42).as_str(), "custom");
+        assert_eq!(Relation::points_to().as_str(), "points_to");
+        assert_eq!(Relation::calls().as_str(), "calls");
+        assert_eq!(Relation::new("custom").as_str(), "custom");
     }
 
     #[test]
@@ -1081,7 +1266,7 @@ mod tests {
         assert!(graph.has_node(node2));
         
         let prov = Provenance::new("test", "1.0", "test");
-        let _edge = graph.create_edge(node1, node2, Relation::Calls, Confidence::Must, prov);
+        let _edge = graph.create_edge(node1, node2, Relation::calls(), Confidence::Must, prov);
         
         assert_eq!(graph.edge_count(), 1);
         assert!(graph.has_edge(node1, node2));
@@ -1120,11 +1305,11 @@ mod tests {
         let n3 = graph.create_node("function", "f3");
         
         let prov = Provenance::new("test", "1.0", "test");
-        graph.create_edge(n1, n2, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(n2, n3, Relation::Calls, Confidence::May, prov.clone());
-        graph.create_edge(n1, n3, Relation::DataFlow, Confidence::Must, prov);
+        graph.create_edge(n1, n2, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(n2, n3, Relation::calls(), Confidence::May, prov.clone());
+        graph.create_edge(n1, n3, Relation::data_flow(), Confidence::Must, prov);
         
-        let call_edges = graph.find_edges_by_relation(Relation::Calls);
+        let call_edges = graph.find_edges_by_relation(Relation::calls());
         assert_eq!(call_edges.len(), 2);
         
         let must_edges = graph.find_edges_by_confidence(Confidence::Must);
@@ -1141,9 +1326,9 @@ mod tests {
         let n4 = graph.create_node("node", "n4");
         
         let prov = Provenance::new("test", "1.0", "test");
-        graph.create_edge(n1, n2, Relation::DataFlow, Confidence::Must, prov.clone());
-        graph.create_edge(n2, n3, Relation::DataFlow, Confidence::Must, prov.clone());
-        graph.create_edge(n3, n4, Relation::DataFlow, Confidence::Must, prov);
+        graph.create_edge(n1, n2, Relation::data_flow(), Confidence::Must, prov.clone());
+        graph.create_edge(n2, n3, Relation::data_flow(), Confidence::Must, prov.clone());
+        graph.create_edge(n3, n4, Relation::data_flow(), Confidence::Must, prov);
         
         let path = graph.find_path(n1, n4);
         assert!(path.is_some());
@@ -1166,9 +1351,9 @@ mod tests {
         let n4 = graph.create_node("node", "n4");
         
         let prov = Provenance::new("test", "1.0", "test");
-        graph.create_edge(n1, n2, Relation::DataFlow, Confidence::Must, prov.clone());
-        graph.create_edge(n2, n3, Relation::DataFlow, Confidence::Must, prov.clone());
-        graph.create_edge(n3, n4, Relation::DataFlow, Confidence::Must, prov);
+        graph.create_edge(n1, n2, Relation::data_flow(), Confidence::Must, prov.clone());
+        graph.create_edge(n2, n3, Relation::data_flow(), Confidence::Must, prov.clone());
+        graph.create_edge(n3, n4, Relation::data_flow(), Confidence::Must, prov);
         
         let reachable = graph.reachable_nodes(n1);
         assert_eq!(reachable.len(), 4);
@@ -1189,7 +1374,7 @@ mod tests {
         let n2 = graph.create_node("node", "n2");
         
         let prov = Provenance::new("test", "1.0", "test");
-        let edge_id = graph.create_edge(n1, n2, Relation::Calls, Confidence::Must, prov);
+        let edge_id = graph.create_edge(n1, n2, Relation::calls(), Confidence::Must, prov);
         
         assert_eq!(graph.node_count(), 2);
         assert_eq!(graph.edge_count(), 1);
@@ -1214,10 +1399,10 @@ mod tests {
         let n4 = graph.create_node("function", "baz");
 
         let prov = Provenance::new("test", "1.0", "test");
-        graph.create_edge(n1, n2, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(n2, n4, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(n1, n3, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(n3, n4, Relation::Calls, Confidence::Must, prov);
+        graph.create_edge(n1, n2, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(n2, n4, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(n1, n3, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(n3, n4, Relation::calls(), Confidence::Must, prov);
 
         let rp = graph.find_shortest_path(n1, n4).unwrap();
         assert!(rp.base == vec![n1, n2, n4] || rp.base == vec![n1, n3, n4]);
@@ -1242,8 +1427,8 @@ mod tests {
         let n3 = graph.create_node("function", "c");
 
         let prov = Provenance::new("test", "1.0", "test");
-        graph.create_edge(n1, n2, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(n2, n3, Relation::Calls, Confidence::Must, prov);
+        graph.create_edge(n1, n2, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(n2, n3, Relation::calls(), Confidence::Must, prov);
 
         let rp = graph.find_shortest_path(n1, n3).unwrap();
         assert_eq!(rp.base, vec![n1, n2, n3]);
@@ -1260,12 +1445,12 @@ mod tests {
         let e = graph.create_node("function", "e");
 
         let prov = Provenance::new("test", "1.0", "test");
-        graph.create_edge(a, b, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(b, e, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(a, c, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(c, d, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(d, e, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(a, e, Relation::Calls, Confidence::Must, prov);
+        graph.create_edge(a, b, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(b, e, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(a, c, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(c, d, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(d, e, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(a, e, Relation::calls(), Confidence::Must, prov);
 
         let rp = graph.find_shortest_path(a, e).unwrap();
         assert_eq!(rp.length(), 1);
@@ -1280,8 +1465,8 @@ mod tests {
         let n3 = graph.create_node("function", "compute");
 
         let prov = Provenance::new("test", "1.0", "test");
-        graph.create_edge(n1, n2, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(n2, n3, Relation::Calls, Confidence::Must, prov);
+        graph.create_edge(n1, n2, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(n2, n3, Relation::calls(), Confidence::Must, prov);
 
         let rp = graph.find_shortest_path(n1, n3).unwrap();
         let names: Vec<String> = rp.base.iter()
@@ -1300,10 +1485,10 @@ mod tests {
         let d = graph.create_node("function", "d");
 
         let prov = Provenance::new("test", "1.0", "test");
-        graph.create_edge(a, b, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(b, c, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(c, b, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(c, d, Relation::Calls, Confidence::Must, prov);
+        graph.create_edge(a, b, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(b, c, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(c, b, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(c, d, Relation::calls(), Confidence::Must, prov);
 
         let rp = graph.find_shortest_path(a, d).unwrap();
         assert_eq!(rp.base, vec![a, b, c, d]);
@@ -1323,10 +1508,10 @@ mod tests {
         let d = graph.create_node("function", "d");
 
         let prov = Provenance::new("test", "1.0", "test");
-        graph.create_edge(a, b, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(b, c, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(c, b, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(c, d, Relation::Calls, Confidence::Must, prov);
+        graph.create_edge(a, b, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(b, c, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(c, b, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(c, d, Relation::calls(), Confidence::Must, prov);
 
         let rp = graph.find_shortest_path(a, d).unwrap();
 
@@ -1348,8 +1533,8 @@ mod tests {
         let c = graph.create_node("function", "c");
 
         let prov = Provenance::new("test", "1.0", "test");
-        graph.create_edge(a, b, Relation::Calls, Confidence::Must, prov.clone());
-        graph.create_edge(b, c, Relation::Calls, Confidence::Must, prov);
+        graph.create_edge(a, b, Relation::calls(), Confidence::Must, prov.clone());
+        graph.create_edge(b, c, Relation::calls(), Confidence::Must, prov);
 
         let rp = graph.find_shortest_path(a, c).unwrap();
 

@@ -101,7 +101,7 @@ impl CfgIntraPath {
     pub fn collect_bb_instructions(&self, graph: &Graph, bb_id: NodeId) -> Vec<String> {
         let mut instrs = Vec::new();
         for edge in graph.outgoing_edges(bb_id) {
-            if edge.relation == Relation::Contains {
+            if edge.relation == Relation::contains() {
                 if let Some(node) = graph.get_node(edge.to) {
                     if node.node_type.as_str() == "instruction" {
                         instrs.push(node.name.clone());
@@ -141,7 +141,7 @@ impl CfgIntraPath {
         let bb_source_file = Self::resolve_source_file(graph, bb_id);
         let mut details = Vec::new();
         for edge in graph.outgoing_edges(bb_id) {
-            if edge.relation == Relation::Contains {
+            if edge.relation == Relation::contains() {
                 if let Some(node) = graph.get_node(edge.to) {
                     if node.node_type.as_str() == "instruction" {
                         let loc = node.source_location.as_ref();
@@ -213,7 +213,7 @@ impl CfgIntraPath {
     pub fn get_cf_successors(&self, graph: &Graph, bb_id: NodeId) -> Vec<NodeId> {
         graph.outgoing_edges(bb_id)
             .into_iter()
-            .filter(|e| e.relation == Relation::ControlFlow)
+            .filter(|e| e.relation == Relation::control_flow())
             .map(|e| e.to)
             .collect()
     }
@@ -233,7 +233,7 @@ impl CfgIntraPath {
     /// ```
     pub fn is_return_bb(&self, graph: &Graph, bb_id: NodeId) -> bool {
         for edge in graph.outgoing_edges(bb_id) {
-            if edge.relation == Relation::Contains {
+            if edge.relation == Relation::contains() {
                 if let Some(node) = graph.get_node(edge.to) {
                     if node.node_type.as_str() == "instruction" {
                         let kind = node.attributes.get("kind").map(|s| s.as_str()).unwrap_or("");
@@ -270,7 +270,7 @@ impl CfgIntraPath {
     pub fn find_call_instr_names_in_bb(&self, graph: &Graph, bb_id: NodeId) -> HashSet<String> {
         let mut names = HashSet::new();
         for bb_edge in graph.outgoing_edges(bb_id) {
-            if bb_edge.relation != Relation::Contains {
+            if bb_edge.relation != Relation::contains() {
                 continue;
             }
             if let Some(instr_node) = graph.get_node(bb_edge.to) {

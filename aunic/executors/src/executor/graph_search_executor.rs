@@ -48,7 +48,7 @@ impl GraphSearchExecutor {
     ) -> Option<RichPath> {
         let from_id = blackboard.find_node_id_by_prefix(from)?;
         let to_id = blackboard.find_node_id_by_prefix(to)?;
-        let relations = [Relation::Calls, Relation::Contains];
+        let relations = [Relation::calls(), Relation::contains()];
         let raw_path = blackboard.graph().find_path_by_relations(from_id, to_id, Some(&relations))?;
         let filtered: Vec<NodeId> = raw_path.into_iter()
             .filter(|&id| {
@@ -74,7 +74,7 @@ impl GraphSearchExecutor {
         from: NodeId,
         to: NodeId,
     ) -> Option<RichPath> {
-        let relations = [Relation::Calls, Relation::Contains];
+        let relations = [Relation::calls(), Relation::contains()];
         let raw_path = blackboard.graph().find_path_by_relations(from, to, Some(&relations))?;
         let filtered: Vec<NodeId> = raw_path.into_iter()
             .filter(|&id| {
