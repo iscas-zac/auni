@@ -178,12 +178,16 @@ impl JavaCfgBuilder {
                     Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
                     let text = node_text(child, source);
                     let instr_id = ctx.next_instr_id(func_sig, "decl");
-                    current_bb.instructions.push(Instruction {
-                        id: instr_id,
-                        kind: InstructionKind::Assign,
-                        text,
-                        location: Some(node_location(child, file_id)),
-                    });
+                    let mut instr = Instruction::new(
+                        instr_id,
+                        InstructionKind::Assign,
+                        text.clone(),
+                        Some(node_location(child, file_id)),
+                    );
+                    if let Some(lv) = Instruction::extract_lhs_var(&text) {
+                        instr = instr.with_property("lhs_var", lv);
+                    }
+                    current_bb.instructions.push(instr);
                 }
                 "expression_statement" => {
                     Self::process_expression_stmt(child, source, file_id, ctx, func_sig, current_bb);
@@ -207,18 +211,22 @@ impl JavaCfgBuilder {
                     Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
                     let text = node_text(child, source);
                     let instr_id = ctx.next_instr_id(func_sig, "ret");
-                    current_bb.instructions.push(Instruction {
-                        id: instr_id,
-                        kind: InstructionKind::Return,
-                        text,
-                        location: Some(node_location(child, file_id)),
-                    });
                     let ret_expr = {
                         let mut c = child.walk();
                         child.children(&mut c)
                             .find(|n| n.kind() != "return")
                             .map(|n| node_text(n, source))
                     };
+                    let mut instr = Instruction::new(
+                        instr_id,
+                        InstructionKind::Return,
+                        text,
+                        Some(node_location(child, file_id)),
+                    );
+                    if let Some(ref rv) = ret_expr {
+                        instr = instr.with_property("return_value", rv.as_str());
+                    }
+                    current_bb.instructions.push(instr);
                     current_bb.terminator = Terminator::Return(ret_expr);
                     let bb_id = current_bb.id.clone();
                     blocks.insert(bb_id, std::mem::replace(current_bb, Self::new_bb(ctx, func_sig, "after_return")));
@@ -227,12 +235,12 @@ impl JavaCfgBuilder {
                     Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
                     let text = node_text(child, source);
                     let instr_id = ctx.next_instr_id(func_sig, "throw");
-                    current_bb.instructions.push(Instruction {
-                        id: instr_id,
-                        kind: InstructionKind::Other,
+                    current_bb.instructions.push(Instruction::new(
+                        instr_id,
+                        InstructionKind::Other,
                         text,
-                        location: Some(node_location(child, file_id)),
-                    });
+                        Some(node_location(child, file_id)),
+                    ));
                     let exception_type = {
                         let mut c = child.walk();
                         child.children(&mut c)
@@ -264,12 +272,12 @@ impl JavaCfgBuilder {
                     let text = node_text(child, source);
                     if !text.trim().is_empty() && text.trim() != "}" {
                         let instr_id = ctx.next_instr_id(func_sig, "other");
-                        current_bb.instructions.push(Instruction {
-                            id: instr_id,
-                            kind: InstructionKind::Other,
+                        current_bb.instructions.push(Instruction::new(
+                            instr_id,
+                            InstructionKind::Other,
                             text,
-                            location: Some(node_location(child, file_id)),
-                        });
+                            Some(node_location(child, file_id)),
+                        ));
                     }
                 }
             }
@@ -289,42 +297,50 @@ impl JavaCfgBuilder {
             if child.kind() == "method_invocation" {
                 let target = Self::extract_java_call_target(child, source);
                 let instr_id = ctx.next_instr_id(func_sig, "call");
-                current_bb.instructions.push(Instruction {
-                    id: instr_id,
-                    kind: InstructionKind::Call,
-                    text: target,
-                    location: Some(node_location(child, file_id)),
-                });
+                current_bb.instructions.push(Instruction::new(
+                    instr_id,
+                    InstructionKind::Call,
+                    target.clone(),
+                    Some(node_location(child, file_id)),
+                ).with_property("callee", &target));
             } else if child.kind() == "assignment_expression" {
                 Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
                 let text = node_text(child, source);
                 let instr_id = ctx.next_instr_id(func_sig, "assign");
-                current_bb.instructions.push(Instruction {
-                    id: instr_id,
-                    kind: InstructionKind::Assign,
-                    text,
-                    location: Some(node_location(child, file_id)),
-                });
+                let mut instr = Instruction::new(
+                    instr_id,
+                    InstructionKind::Assign,
+                    text.clone(),
+                    Some(node_location(child, file_id)),
+                );
+                if let Some(lv) = Instruction::extract_lhs_var(&text) {
+                    instr = instr.with_property("lhs_var", lv);
+                }
+                current_bb.instructions.push(instr);
             } else if child.kind() == "update_expression" {
                 let text = node_text(child, source);
                 let instr_id = ctx.next_instr_id(func_sig, "update");
-                current_bb.instructions.push(Instruction {
-                    id: instr_id,
-                    kind: InstructionKind::Assign,
-                    text,
-                    location: Some(node_location(child, file_id)),
-                });
+                let mut instr = Instruction::new(
+                    instr_id,
+                    InstructionKind::Assign,
+                    text.clone(),
+                    Some(node_location(child, file_id)),
+                );
+                if let Some(lv) = Instruction::extract_lhs_var(&text) {
+                    instr = instr.with_property("lhs_var", lv);
+                }
+                current_bb.instructions.push(instr);
             } else if !child.kind().is_empty() && child.kind() != ";" {
                 Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
                 let text = node_text(child, source);
                 if !text.trim().is_empty() {
                     let instr_id = ctx.next_instr_id(func_sig, "expr");
-                    current_bb.instructions.push(Instruction {
-                        id: instr_id,
-                        kind: InstructionKind::Other,
+                    current_bb.instructions.push(Instruction::new(
+                        instr_id,
+                        InstructionKind::Other,
                         text,
-                        location: Some(node_location(child, file_id)),
-                    });
+                        Some(node_location(child, file_id)),
+                    ));
                 }
             }
         }
@@ -371,12 +387,12 @@ impl JavaCfgBuilder {
             if child.kind() == "method_invocation" {
                 let target = Self::extract_java_call_target(child, source);
                 let instr_id = ctx.next_instr_id(func_sig, "call");
-                instructions.push(Instruction {
-                    id: instr_id,
-                    kind: InstructionKind::Call,
-                    text: target,
-                    location: Some(node_location(child, file_id)),
-                });
+                instructions.push(Instruction::new(
+                    instr_id,
+                    InstructionKind::Call,
+                    target.clone(),
+                    Some(node_location(child, file_id)),
+                ).with_property("callee", &target));
             } else {
                 Self::extract_nested_calls(child, source, file_id, ctx, func_sig, instructions);
             }
@@ -402,12 +418,12 @@ impl JavaCfgBuilder {
             .unwrap_or_else(|| "true".to_string());
 
         let cond_instr_id = ctx.next_instr_id(func_sig, "cond");
-        current_bb.instructions.push(Instruction {
-            id: cond_instr_id,
-            kind: InstructionKind::Condition,
-            text: condition_text.clone(),
-            location: condition.map(|n| node_location(n, file_id)),
-        });
+        current_bb.instructions.push(Instruction::new(
+            cond_instr_id,
+            InstructionKind::Condition,
+            condition_text.clone(),
+            condition.map(|n| node_location(n, file_id)),
+        ));
 
         let true_bb_id = ctx.next_bb_id(func_sig, "if_true");
         let false_bb_id = ctx.next_bb_id(func_sig, "if_false");
@@ -515,12 +531,16 @@ impl JavaCfgBuilder {
         if let Some(init_node) = initializer {
             let text = node_text(*init_node, source);
             let instr_id = ctx.next_instr_id(func_sig, "for_init");
-            current_bb.instructions.push(Instruction {
-                id: instr_id,
-                kind: InstructionKind::Assign,
-                text,
-                location: Some(node_location(*init_node, file_id)),
-            });
+            let mut instr = Instruction::new(
+                instr_id,
+                InstructionKind::Assign,
+                text.clone(),
+                Some(node_location(*init_node, file_id)),
+            );
+            if let Some(lv) = Instruction::extract_lhs_var(&text) {
+                instr = instr.with_property("lhs_var", lv);
+            }
+            current_bb.instructions.push(instr);
         }
 
         let header_bb_id = ctx.next_bb_id(func_sig, "for_header");
@@ -535,12 +555,12 @@ impl JavaCfgBuilder {
         let pre_bb_id = current_bb.id.clone();
         blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "for_header", &header_bb_id)));
 
-        current_bb.instructions.push(Instruction {
-            id: ctx.next_instr_id(func_sig, "for_cond"),
-            kind: InstructionKind::Condition,
-            text: cond_text.clone(),
-            location: condition.map(|n| node_location(*n, file_id)),
-        });
+        current_bb.instructions.push(Instruction::new(
+            ctx.next_instr_id(func_sig, "for_cond"),
+            InstructionKind::Condition,
+            cond_text.clone(),
+            condition.map(|n| node_location(*n, file_id)),
+        ));
         current_bb.terminator = Terminator::Branch {
             condition: cond_text,
             true_bb: body_bb_id.clone(),
@@ -590,12 +610,12 @@ impl JavaCfgBuilder {
         let pre_bb_id = current_bb.id.clone();
         blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "while_header", &header_bb_id)));
 
-        current_bb.instructions.push(Instruction {
-            id: ctx.next_instr_id(func_sig, "while_cond"),
-            kind: InstructionKind::Condition,
-            text: cond_text.clone(),
-            location: condition.map(|n| node_location(n, file_id)),
-        });
+        current_bb.instructions.push(Instruction::new(
+            ctx.next_instr_id(func_sig, "while_cond"),
+            InstructionKind::Condition,
+            cond_text.clone(),
+            condition.map(|n| node_location(n, file_id)),
+        ));
         current_bb.terminator = Terminator::Branch {
             condition: cond_text,
             true_bb: body_bb_id.clone(),
@@ -656,12 +676,12 @@ impl JavaCfgBuilder {
         let body_end_id = current_bb.id.clone();
         blocks.insert(body_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "do_cond", &cond_bb_id)));
 
-        current_bb.instructions.push(Instruction {
-            id: ctx.next_instr_id(func_sig, "do_cond"),
-            kind: InstructionKind::Condition,
-            text: cond_text.clone(),
-            location: condition.map(|n| node_location(n, file_id)),
-        });
+        current_bb.instructions.push(Instruction::new(
+            ctx.next_instr_id(func_sig, "do_cond"),
+            InstructionKind::Condition,
+            cond_text.clone(),
+            condition.map(|n| node_location(n, file_id)),
+        ));
         current_bb.terminator = Terminator::Branch {
             condition: cond_text,
             true_bb: body_bb_id.clone(),
@@ -681,13 +701,18 @@ impl JavaCfgBuilder {
         blocks: &mut HashMap<String, BasicBlock>,
     ) {
         let text = node_text(node, source);
+        let full_text = format!("/* enhanced for */ {}", text);
         let instr_id = ctx.next_instr_id(func_sig, "foreach_init");
-        current_bb.instructions.push(Instruction {
-            id: instr_id,
-            kind: InstructionKind::Assign,
-            text: format!("/* enhanced for */ {}", text),
-            location: Some(node_location(node, file_id)),
-        });
+        let mut instr = Instruction::new(
+            instr_id,
+            InstructionKind::Assign,
+            full_text,
+            Some(node_location(node, file_id)),
+        );
+        if let Some(lv) = Instruction::extract_lhs_var(&text) {
+            instr = instr.with_property("lhs_var", lv);
+        }
+        current_bb.instructions.push(instr);
 
         let header_bb_id = ctx.next_bb_id(func_sig, "foreach_header");
         let body_bb_id = ctx.next_bb_id(func_sig, "foreach_body");
@@ -697,12 +722,12 @@ impl JavaCfgBuilder {
         let pre_bb_id = current_bb.id.clone();
         blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "foreach_header", &header_bb_id)));
 
-        current_bb.instructions.push(Instruction {
-            id: ctx.next_instr_id(func_sig, "foreach_cond"),
-            kind: InstructionKind::Condition,
-            text: "hasNext()".to_string(),
-            location: Some(node_location(node, file_id)),
-        });
+        current_bb.instructions.push(Instruction::new(
+            ctx.next_instr_id(func_sig, "foreach_cond"),
+            InstructionKind::Condition,
+            "hasNext()".to_string(),
+            Some(node_location(node, file_id)),
+        ));
         current_bb.terminator = Terminator::Branch {
             condition: "hasNext()".to_string(),
             true_bb: body_bb_id.clone(),

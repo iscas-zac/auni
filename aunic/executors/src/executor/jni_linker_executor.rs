@@ -125,6 +125,9 @@ impl Executor for JniLinkerExecutor {
                     continue;
                 }
 
+                if graph.has_edge_with_relation(*method_id, *func_id, &Relation::jni_bridge()) {
+                    continue;
+                }
                 graph.create_edge(
                     *method_id,
                     *func_id,
@@ -135,14 +138,16 @@ impl Executor for JniLinkerExecutor {
                 jni_edges_added += 1;
 
                 if let Some(llvm_impl_id) = find_llvm_impl_for_jni_bridge(graph, *func_id) {
-                    graph.create_edge(
-                        *func_id,
-                        llvm_impl_id,
-                        Relation::jni_bridge(),
-                        Confidence::Must,
-                        provenance.clone(),
-                    );
-                    jni_edges_added += 1;
+                    if !graph.has_edge_with_relation(*func_id, llvm_impl_id, &Relation::jni_bridge()) {
+                        graph.create_edge(
+                            *func_id,
+                            llvm_impl_id,
+                            Relation::jni_bridge(),
+                            Confidence::Must,
+                            provenance.clone(),
+                        );
+                        jni_edges_added += 1;
+                    }
                 }
             }
         }

@@ -199,6 +199,7 @@ pub struct GlobalBlackboard {
     data: DashMap<String, String>,
     graph: Graph,
     node_name_to_id: DashMap<String, NodeId>,
+    cache: Option<crate::cache::GraphCache>,
 }
 
 impl GlobalBlackboard {
@@ -207,7 +208,46 @@ impl GlobalBlackboard {
             data: DashMap::new(),
             graph: Graph::new(),
             node_name_to_id: DashMap::new(),
+            cache: None,
         }
+    }
+
+    /// Create a GlobalBlackboard with cache enabled.
+    /// Does NOT auto-load the full graph; task-level incremental loading is done per-task in run_dag.
+    pub fn with_cache(cache: crate::cache::GraphCache) -> Self {
+        let mut bb = Self {
+            data: DashMap::new(),
+            graph: Graph::new(),
+            node_name_to_id: DashMap::new(),
+            cache: None,
+        };
+        bb.cache = Some(cache);
+        bb
+    }
+
+    /// Enable cache on an existing blackboard.
+    /// Does NOT auto-load the full graph; task-level incremental loading is done per-task in run_dag.
+    pub fn enable_cache(&mut self, cache: crate::cache::GraphCache) -> Result<(), String> {
+        self.cache = Some(cache);
+        Ok(())
+    }
+
+    /// Check if caching is enabled.
+    pub fn has_cache(&self) -> bool {
+        self.cache.is_some()
+    }
+
+    /// Get a reference to the cache, if enabled.
+    pub fn cache(&self) -> Option<&crate::cache::GraphCache> {
+        self.cache.as_ref()
+    }
+
+    /// Persist the current graph to cache.
+    pub fn persist_to_cache(&self) -> Result<(), String> {
+        if let Some(ref cache) = self.cache {
+            cache.save_graph(&self.graph)?;
+        }
+        Ok(())
     }
 
     pub fn set(&self, key: String, value: String) {
@@ -292,6 +332,11 @@ impl GlobalBlackboard {
                 fedge.attributes.get("tool_version").cloned().unwrap_or_default(),
                 trace_id,
             );
+
+            // Skip duplicate edges (same from→to+relation)
+            if self.graph.has_edge_with_relation(from_id, to_id, &relation) {
+                continue;
+            }
 
             let mut edge_attrs: HashMap<String, String> = fedge.attributes.clone();
             edge_attrs.remove("tool");
@@ -380,6 +425,11 @@ impl GlobalBlackboard {
                 self.node_name_to_id.insert(spec.to_name.clone(), new_id);
                 new_id
             };
+
+            // Skip duplicate edges (same from→to+relation)
+            if self.graph.has_edge_with_relation(from_id, to_id, &spec.relation) {
+                continue;
+            }
 
             self.graph.create_edge_with_attributes(
                 from_id, to_id,

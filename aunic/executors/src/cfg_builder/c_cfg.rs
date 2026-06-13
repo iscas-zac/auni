@@ -130,12 +130,16 @@ impl CCfgBuilder {
                 "declaration" => {
                     let text = node_text(child, source);
                     let instr_id = ctx.next_instr_id(func_sig, "decl");
-                    current_bb.instructions.push(Instruction {
-                        id: instr_id,
-                        kind: InstructionKind::Assign,
-                        text,
-                        location: Some(node_location(child, file_id)),
-                    });
+                    let mut instr = Instruction::new(
+                        instr_id,
+                        InstructionKind::Assign,
+                        text.clone(),
+                        Some(node_location(child, file_id)),
+                    );
+                    if let Some(lv) = Instruction::extract_lhs_var(&text) {
+                        instr = instr.with_property("lhs_var", lv);
+                    }
+                    current_bb.instructions.push(instr);
                 }
                 "expression_statement" => {
                     Self::process_expression_stmt(child, source, file_id, ctx, func_sig, current_bb);
@@ -155,12 +159,6 @@ impl CCfgBuilder {
                 "return_statement" => {
                     let text = node_text(child, source);
                     let instr_id = ctx.next_instr_id(func_sig, "ret");
-                    current_bb.instructions.push(Instruction {
-                        id: instr_id,
-                        kind: InstructionKind::Return,
-                        text,
-                        location: Some(node_location(child, file_id)),
-                    });
                     let ret_expr = if child.child_count() > 1usize {
                         let mut c = child.walk();
                         child.children(&mut c)
@@ -169,6 +167,16 @@ impl CCfgBuilder {
                     } else {
                         None
                     };
+                    let mut instr = Instruction::new(
+                        instr_id,
+                        InstructionKind::Return,
+                        text,
+                        Some(node_location(child, file_id)),
+                    );
+                    if let Some(ref rv) = ret_expr {
+                        instr = instr.with_property("return_value", rv.as_str());
+                    }
+                    current_bb.instructions.push(instr);
                     current_bb.terminator = Terminator::Return(ret_expr);
                     let bb_id = current_bb.id.clone();
                     blocks.insert(bb_id, std::mem::replace(current_bb, Self::new_bb(ctx, func_sig, "after_return")));
@@ -189,12 +197,12 @@ impl CCfgBuilder {
                     let text = node_text(child, source);
                     if !text.trim().is_empty() {
                         let instr_id = ctx.next_instr_id(func_sig, "other");
-                        current_bb.instructions.push(Instruction {
-                            id: instr_id,
-                            kind: InstructionKind::Other,
+                        current_bb.instructions.push(Instruction::new(
+                            instr_id,
+                            InstructionKind::Other,
                             text,
-                            location: Some(node_location(child, file_id)),
-                        });
+                            Some(node_location(child, file_id)),
+                        ));
                     }
                 }
             }
@@ -212,32 +220,36 @@ impl CCfgBuilder {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             if child.kind() == "call_expression" {
-                let text = node_text(child, source);
+                let callee = extract_call_target(child, source);
                 let instr_id = ctx.next_instr_id(func_sig, "call");
-                current_bb.instructions.push(Instruction {
-                    id: instr_id,
-                    kind: InstructionKind::Call,
-                    text: extract_call_target(child, source),
-                    location: Some(node_location(child, file_id)),
-                });
+                current_bb.instructions.push(Instruction::new(
+                    instr_id,
+                    InstructionKind::Call,
+                    callee.clone(),
+                    Some(node_location(child, file_id)),
+                ).with_property("callee", &callee));
             } else if child.kind() == "assignment_expression" {
                 let text = node_text(child, source);
                 let instr_id = ctx.next_instr_id(func_sig, "assign");
-                current_bb.instructions.push(Instruction {
-                    id: instr_id,
-                    kind: InstructionKind::Assign,
-                    text,
-                    location: Some(node_location(child, file_id)),
-                });
+                let mut instr = Instruction::new(
+                    instr_id,
+                    InstructionKind::Assign,
+                    text.clone(),
+                    Some(node_location(child, file_id)),
+                );
+                if let Some(lv) = Instruction::extract_lhs_var(&text) {
+                    instr = instr.with_property("lhs_var", lv);
+                }
+                current_bb.instructions.push(instr);
             } else if !child.kind().is_empty() && child.kind() != ";" {
                 let text = node_text(child, source);
                 let instr_id = ctx.next_instr_id(func_sig, "expr");
-                current_bb.instructions.push(Instruction {
-                    id: instr_id,
-                    kind: InstructionKind::Other,
+                current_bb.instructions.push(Instruction::new(
+                    instr_id,
+                    InstructionKind::Other,
                     text,
-                    location: Some(node_location(child, file_id)),
-                });
+                    Some(node_location(child, file_id)),
+                ));
             }
         }
     }
@@ -261,12 +273,12 @@ impl CCfgBuilder {
         let condition_text = node_text(condition_node, source);
 
         let cond_instr_id = ctx.next_instr_id(func_sig, "cond");
-        current_bb.instructions.push(Instruction {
-            id: cond_instr_id,
-            kind: InstructionKind::Condition,
-            text: condition_text.clone(),
-            location: Some(node_location(condition_node, file_id)),
-        });
+        current_bb.instructions.push(Instruction::new(
+            cond_instr_id,
+            InstructionKind::Condition,
+            condition_text.clone(),
+            Some(node_location(condition_node, file_id)),
+        ));
 
         let true_bb_id = ctx.next_bb_id(func_sig, "if_true");
         let false_bb_id = ctx.next_bb_id(func_sig, "if_false");
@@ -352,12 +364,16 @@ impl CCfgBuilder {
         if let Some(init_node) = initializer {
             let text = node_text(*init_node, source);
             let instr_id = ctx.next_instr_id(func_sig, "for_init");
-            current_bb.instructions.push(Instruction {
-                id: instr_id,
-                kind: InstructionKind::Assign,
-                text,
-                location: Some(node_location(*init_node, file_id)),
-            });
+            let mut instr = Instruction::new(
+                instr_id,
+                InstructionKind::Assign,
+                text.clone(),
+                Some(node_location(*init_node, file_id)),
+            );
+            if let Some(lv) = Instruction::extract_lhs_var(&text) {
+                instr = instr.with_property("lhs_var", lv);
+            }
+            current_bb.instructions.push(instr);
         }
 
         let header_bb_id = ctx.next_bb_id(func_sig, "for_header");
@@ -370,23 +386,23 @@ impl CCfgBuilder {
             .unwrap_or_else(|| "true".to_string());
 
         let cond_instr_id = ctx.next_instr_id(func_sig, "for_cond");
-        current_bb.instructions.push(Instruction {
-            id: cond_instr_id,
-            kind: InstructionKind::Condition,
-            text: cond_text.clone(),
-            location: condition.map(|n| node_location(*n, file_id)),
-        });
+        current_bb.instructions.push(Instruction::new(
+            cond_instr_id,
+            InstructionKind::Condition,
+            cond_text.clone(),
+            condition.map(|n| node_location(*n, file_id)),
+        ));
 
         current_bb.terminator = Terminator::Jump(header_bb_id.clone());
         let pre_bb_id = current_bb.id.clone();
         blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(ctx, func_sig, "for_header", &header_bb_id)));
 
-        current_bb.instructions.push(Instruction {
-            id: ctx.next_instr_id(func_sig, "for_cond"),
-            kind: InstructionKind::Condition,
-            text: cond_text.clone(),
-            location: condition.map(|n| node_location(*n, file_id)),
-        });
+        current_bb.instructions.push(Instruction::new(
+            ctx.next_instr_id(func_sig, "for_cond"),
+            InstructionKind::Condition,
+            cond_text.clone(),
+            condition.map(|n| node_location(*n, file_id)),
+        ));
         current_bb.terminator = Terminator::Branch {
             condition: cond_text,
             true_bb: body_bb_id.clone(),
@@ -410,12 +426,16 @@ impl CCfgBuilder {
         if let Some(update_node) = update {
             let text = node_text(*update_node, source);
             let instr_id = ctx.next_instr_id(func_sig, "for_update");
-            current_bb.instructions.push(Instruction {
-                id: instr_id,
-                kind: InstructionKind::Assign,
-                text,
-                location: Some(node_location(*update_node, file_id)),
-            });
+            let mut instr = Instruction::new(
+                instr_id,
+                InstructionKind::Assign,
+                text.clone(),
+                Some(node_location(*update_node, file_id)),
+            );
+            if let Some(lv) = Instruction::extract_lhs_var(&text) {
+                instr = instr.with_property("lhs_var", lv);
+            }
+            current_bb.instructions.push(instr);
         }
         current_bb.terminator = Terminator::Jump(header_bb_id.clone());
         let update_id = current_bb.id.clone();
@@ -451,12 +471,12 @@ impl CCfgBuilder {
         let pre_bb_id = current_bb.id.clone();
         blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(ctx, func_sig, "while_header", &header_bb_id)));
 
-        current_bb.instructions.push(Instruction {
-            id: ctx.next_instr_id(func_sig, "while_cond"),
-            kind: InstructionKind::Condition,
-            text: cond_text.clone(),
-            location: Some(node_location(condition, file_id)),
-        });
+        current_bb.instructions.push(Instruction::new(
+            ctx.next_instr_id(func_sig, "while_cond"),
+            InstructionKind::Condition,
+            cond_text.clone(),
+            Some(node_location(condition, file_id)),
+        ));
         current_bb.terminator = Terminator::Branch {
             condition: cond_text,
             true_bb: body_bb_id.clone(),
@@ -510,12 +530,12 @@ impl CCfgBuilder {
         let body_end_id = current_bb.id.clone();
         blocks.insert(body_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(ctx, func_sig, "do_cond", &cond_bb_id)));
 
-        current_bb.instructions.push(Instruction {
-            id: ctx.next_instr_id(func_sig, "do_cond"),
-            kind: InstructionKind::Condition,
-            text: cond_text.clone(),
-            location: Some(node_location(condition, file_id)),
-        });
+        current_bb.instructions.push(Instruction::new(
+            ctx.next_instr_id(func_sig, "do_cond"),
+            InstructionKind::Condition,
+            cond_text.clone(),
+            Some(node_location(condition, file_id)),
+        ));
         current_bb.terminator = Terminator::Branch {
             condition: cond_text,
             true_bb: body_bb_id.clone(),

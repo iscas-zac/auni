@@ -164,7 +164,8 @@ pub fn find_method_node_by_name(graph: &Graph, name: &str) -> Option<NodeId> {
     let short_name = name.rsplit('.').next().unwrap_or(name);
     if short_name != name {
         for node in &graph.find_nodes_by_type(&method_type) {
-            if node.name == short_name {
+            let node_short = node.attributes.get("short_name").map(|s| s.as_str()).unwrap_or_else(|| node.name.rsplit('.').next().unwrap_or(&node.name));
+            if node_short == short_name || node.name == short_name {
                 return Some(node.id);
             }
         }
@@ -238,6 +239,23 @@ pub fn extract_variable_name(text: &str, kind: &str) -> String {
         return text.split('(').next().unwrap_or("?").to_string();
     }
     "?".to_string()
+}
+
+/// Extract variable name from instruction node, preferring pre-parsed attributes
+pub fn extract_variable_name_from_node(kind: &str, attrs: &std::collections::HashMap<String, String>) -> String {
+    if kind == "assign" {
+        if let Some(lv) = attrs.get("lhs_var") {
+            return lv.clone();
+        }
+    }
+    if kind == "call" {
+        if let Some(c) = attrs.get("callee") {
+            return c.split('(').next().unwrap_or(c).to_string();
+        }
+    }
+    // fallback
+    let text = attrs.get("text").map(|s| s.as_str()).unwrap_or("");
+    extract_variable_name(text, kind)
 }
 
 pub fn is_allocation_site(kind: &str, text: &str) -> bool {
@@ -393,10 +411,14 @@ pub fn infer_argument_node(
                     let kind = node.attributes.get("kind").map(|s| s.as_str()).unwrap_or("");
 
                     if kind == "assign" {
-                        if let Some(eq_pos) = text.find('=') {
-                            let lhs = text[..eq_pos].trim();
-                            let var_name = lhs.split_whitespace().last().unwrap_or("");
-                            if var_name == arg_name {
+                        let var_name = node.attributes.get("lhs_var").map(|s| s.as_str()).unwrap_or_else(|| {
+                            if let Some(eq_pos) = text.find('=') {
+                                text[..eq_pos].trim().split_whitespace().last().unwrap_or("")
+                            } else {
+                                ""
+                            }
+                        });
+                        if var_name == arg_name {
                                 for fe in flow_edges {
                                     if fe.from == node.id {
                                         return Some(fe.to);
@@ -409,7 +431,6 @@ pub fn infer_argument_node(
                                 }
                                 return Some(node.id);
                             }
-                        }
                     }
                 }
             }
@@ -448,17 +469,20 @@ pub fn infer_callee_arg_node_from_caller(
                     let kind = node.attributes.get("kind").map(|s| s.as_str()).unwrap_or("");
 
                     if kind == "assign" {
-                        if let Some(eq_pos) = text.find('=') {
-                            let lhs = text[..eq_pos].trim();
-                            let var_name = lhs.split_whitespace().last().unwrap_or("");
-                            if var_name == arg_name {
+                        let var_name = node.attributes.get("lhs_var").map(|s| s.as_str()).unwrap_or_else(|| {
+                            if let Some(eq_pos) = text.find('=') {
+                                text[..eq_pos].trim().split_whitespace().last().unwrap_or("")
+                            } else {
+                                ""
+                            }
+                        });
+                        if var_name == arg_name {
                                 let targets = get_node_flowto_targets(graph, flow_edges, node.id);
                                 if !targets.is_empty() {
                                     return Some(targets[0]);
                                 }
                                 return Some(node.id);
                             }
-                        }
                     }
                 }
             }
@@ -485,12 +509,7 @@ pub fn function_returns_its_param(
         let text = instr.attributes.get("text").map(|s| s.as_str()).unwrap_or("");
 
         if kind == "return" {
-            let return_var = text.trim()
-                .strip_prefix("return")
-                .unwrap_or("")
-                .trim()
-                .trim_end_matches(';')
-                .trim();
+            let return_var = instr.attributes.get("return_value").map(|s| s.as_str()).unwrap_or("").trim();
 
             for (idx, param_name) in param_names.iter().enumerate() {
                 if return_var == param_name.as_str() {
@@ -528,10 +547,14 @@ pub fn resolve_var_node(
         let text = instr_node.attributes.get("text").map(|s| s.as_str()).unwrap_or("");
 
         if kind == "assign" {
-            if let Some(eq_pos) = text.find('=') {
-                let lhs = text[..eq_pos].trim();
-                let vname = lhs.split_whitespace().last().unwrap_or("");
-                if vname == var_name {
+            let vname = instr_node.attributes.get("lhs_var").map(|s| s.as_str()).unwrap_or_else(|| {
+                if let Some(eq_pos) = text.find('=') {
+                    text[..eq_pos].trim().split_whitespace().last().unwrap_or("")
+                } else {
+                    ""
+                }
+            });
+            if vname == var_name {
                     for fe in flow_edges {
                         if fe.from == instr_node.id {
                             return Some(fe.to);
@@ -544,7 +567,6 @@ pub fn resolve_var_node(
                     }
                     return Some(instr_node.id);
                 }
-            }
         }
     }
 

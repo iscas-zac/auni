@@ -32,7 +32,7 @@ fn main() {
     println!("=== Step 1: Load executors from TOML ===");
     println!("  Config: {:?}", config_path);
 
-    let (mut registry, task_configs) = load_executors_from_toml(&config_path)
+    let (mut registry, task_configs, _cache_config) = load_executors_from_toml(&config_path)
         .expect("Failed to load executor config");
 
     for name in registry.names() {

@@ -24,6 +24,29 @@ pub struct Instruction {
     pub kind: InstructionKind,
     pub text: String,
     pub location: Option<FilePosition>,
+    /// Structured properties extracted by the frontend (e.g. return_value, lhs_var, callee)
+    pub properties: HashMap<String, String>,
+}
+
+impl Instruction {
+    pub fn new(id: String, kind: InstructionKind, text: String, location: Option<FilePosition>) -> Self {
+        Self { id, kind, text, location, properties: HashMap::new() }
+    }
+
+    pub fn with_property(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.properties.insert(key.into(), value.into());
+        self
+    }
+
+    /// Extract lhs variable name from text like "Type var = ..." or "var = ..."
+    pub fn extract_lhs_var(text: &str) -> Option<String> {
+        let eq_pos = text.find('=')?;
+        let lhs = text[..eq_pos].trim();
+        if lhs.is_empty() {
+            return None;
+        }
+        Some(lhs.split_whitespace().last().unwrap_or(lhs).to_string())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -384,6 +407,9 @@ impl FunctionCfg {
                 instr_attrs.insert("tool".to_string(), tool.to_string());
                 instr_attrs.insert("kind".to_string(), format!("{:?}", instr.kind).to_lowercase());
                 instr_attrs.insert("text".to_string(), instr.text.clone());
+                for (k, v) in &instr.properties {
+                    instr_attrs.insert(k.clone(), v.clone());
+                }
                 if let Some(ref sf) = self.source_file {
                     instr_attrs.insert("source_file".to_string(), sf.clone());
                 }

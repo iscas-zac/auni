@@ -404,6 +404,8 @@ impl JavaSourceAnalyzer {
             let mut node_attrs = HashMap::new();
             node_attrs.insert("tool".to_string(), tool.to_string());
             node_attrs.insert("return_type".to_string(), method.return_type.clone());
+            let short_name = method.signature.rsplit('.').next().unwrap_or(&method.signature).to_string();
+            node_attrs.insert("short_name".to_string(), short_name);
 
             nodes.push(FragmentNode {
                 id: method.signature.clone(),
@@ -464,6 +466,8 @@ impl JavaSourceAnalyzer {
             let mut node_attrs = HashMap::new();
             node_attrs.insert("tool".to_string(), tool.to_string());
             node_attrs.insert("return_type".to_string(), method.return_type.clone());
+            let short_name = method.signature.rsplit('.').next().unwrap_or(&method.signature).to_string();
+            node_attrs.insert("short_name".to_string(), short_name);
 
             node_specs.push(NodeSpec {
                 name: method.signature.clone(),
@@ -585,6 +589,8 @@ impl AnalysisTask for JavaSourceAnalysisTask {
                             &method.signature,
                             method.location.clone(),
                         );
+                        let short_name = method.signature.rsplit('.').next().unwrap_or(&method.signature);
+                        graph.set_node_attribute(new_id, "short_name", short_name);
                         nodes_added += 1;
                         new_id
                     }

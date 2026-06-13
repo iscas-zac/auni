@@ -247,6 +247,8 @@ impl CppSourceAnalyzer {
             let mut node_attrs = HashMap::new();
             node_attrs.insert("tool".to_string(), tool.to_string());
             node_attrs.insert("return_type".to_string(), func.return_type.clone());
+            let short_name = func.signature.rsplit('.').next().unwrap_or(&func.signature).to_string();
+            node_attrs.insert("short_name".to_string(), short_name);
 
             node_specs.push(NodeSpec {
                 name: func.signature.clone(),

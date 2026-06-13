@@ -624,6 +624,12 @@ impl Graph {
         self.nodes.get(&id).map(|n| n.clone())
     }
 
+    pub fn set_node_attribute(&self, id: NodeId, key: impl Into<String>, value: impl Into<String>) {
+        if let Some(mut node) = self.nodes.get_mut(&id) {
+            node.attributes.insert(key.into(), value.into());
+        }
+    }
+
     pub fn update_node(&self, node: Node) -> bool {
         if self.nodes.contains_key(&node.id) {
             self.nodes.insert(node.id, node);
@@ -981,6 +987,10 @@ impl Graph {
         self.edges.iter().map(|e| e.clone()).collect()
     }
 
+    pub fn all_edges_with_ids(&self) -> Vec<(EdgeId, Edge)> {
+        self.edges.iter().map(|e| (*e.key(), e.value().clone())).collect()
+    }
+
     pub fn has_node(&self, id: NodeId) -> bool {
         self.nodes.contains_key(&id)
     }
@@ -989,6 +999,18 @@ impl Graph {
         self.outgoing
             .get(&from)
             .map(|adj| adj.iter().any(|(nid, _)| *nid == to))
+            .unwrap_or(false)
+    }
+
+    /// Check if an edge with the given relation exists between two nodes.
+    pub fn has_edge_with_relation(&self, from: NodeId, to: NodeId, relation: &Relation) -> bool {
+        self.outgoing
+            .get(&from)
+            .map(|adj| {
+                adj.iter().any(|(nid, eid)| {
+                    *nid == to && self.edges.get(eid).map(|e| &e.relation == relation).unwrap_or(false)
+                })
+            })
             .unwrap_or(false)
     }
 

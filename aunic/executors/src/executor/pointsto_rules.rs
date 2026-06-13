@@ -34,6 +34,7 @@ pub fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(Rule6JniParamPass),
         Box::new(Rule7CtoJavaParamPass),
         Box::new(Rule8CtoJavaReturn),
+        Box::new(Rule9JavaReturnToParam),
     ]
 }
 
@@ -199,7 +200,9 @@ impl Rule for Rule3ParamPass {
                             let arg_line = get_line_1indexed(ctx.graph, arg_id);
                             let arg_source = get_source_file(ctx.graph, arg_id);
 
-                            let short_callee = callee_name.rsplit('.').next().unwrap_or(callee_name);
+                            let short_callee = ctx.graph.get_node(callee_id)
+                                .and_then(|n| n.attributes.get("short_name").cloned())
+                                .unwrap_or_else(|| callee_name.rsplit('.').next().unwrap_or(callee_name).to_string());
                             ctx.push_edge(
                                 FlowEdge {
                                     from: *param_id, to: arg_id,
@@ -242,7 +245,7 @@ impl Rule for Rule7CtoJavaParamPass {
         let instructions = ctx.graph.find_nodes_by_type(&instr_type);
 
         for func in &functions {
-            if !is_jni_bridge_function(&func.name) {
+            if !is_jni_bridge_function(&func.name) && !is_llvm_impl_function(&func.name) {
                 continue;
             }
 
@@ -283,7 +286,7 @@ impl Rule for Rule7CtoJavaParamPass {
                 };
 
                 let java_method_node = methods.iter().find(|m| {
-                    let short = m.name.rsplit('.').next().unwrap_or(&m.name);
+                    let short = m.attributes.get("short_name").map(|s| s.as_str()).unwrap_or_else(|| m.name.rsplit('.').next().unwrap_or(&m.name));
                     short.starts_with(&format!("{}(", java_method_name))
                 });
 
@@ -323,7 +326,7 @@ impl Rule for Rule7CtoJavaParamPass {
                         let java_param_line = get_line_1indexed(ctx.graph, java_param_id);
                         let arg_source = get_source_file(ctx.graph, arg_id);
                         let java_param_source = get_source_file(ctx.graph, java_param_id);
-                        let short_java = java_method.name.rsplit('.').next().unwrap_or(&java_method.name);
+                        let short_java = java_method.attributes.get("short_name").map(|s| s.as_str()).unwrap_or_else(|| java_method.name.rsplit('.').next().unwrap_or(&java_method.name));
 
                         ctx.push_edge(
                             FlowEdge {
@@ -367,7 +370,7 @@ impl Rule for Rule8CtoJavaReturn {
         let instructions = ctx.graph.find_nodes_by_type(&instr_type);
 
         for func in &functions {
-            if !is_jni_bridge_function(&func.name) {
+            if !is_jni_bridge_function(&func.name) && !is_llvm_impl_function(&func.name) {
                 continue;
             }
 
@@ -408,7 +411,7 @@ impl Rule for Rule8CtoJavaReturn {
                 };
 
                 let java_method_node = methods.iter().find(|m| {
-                    let short = m.name.rsplit('.').next().unwrap_or(&m.name);
+                    let short = m.attributes.get("short_name").map(|s| s.as_str()).unwrap_or_else(|| m.name.rsplit('.').next().unwrap_or(&m.name));
                     short.starts_with(&format!("{}(", java_method_name))
                 });
 
@@ -421,10 +424,9 @@ impl Rule for Rule8CtoJavaReturn {
                     continue;
                 };
 
-                let lhs_var = if let Some(eq_pos) = text.find('=') {
-                    text[..eq_pos].trim().to_string()
-                } else {
-                    continue;
+                let lhs_var = match instr.attributes.get("lhs_var") {
+                    Some(v) => v.clone(),
+                    None => continue,
                 };
 
                 let assign_var_id = resolve_var_node(
@@ -519,7 +521,8 @@ impl Rule for Rule4Return {
             }
 
             let callee_names_from_graph = find_callees(ctx.graph, node.id);
-            let callee_names_from_text = extract_callee_names_from_text(text);
+            let callee_from_attr = node.attributes.get("callee").cloned();
+            let callee_names_from_text = callee_from_attr.map(|c| vec![c]).unwrap_or_else(|| extract_callee_names_from_text(text));
             let callee_names = if !callee_names_from_graph.is_empty() {
                 callee_names_from_graph
             } else if !callee_names_from_text.is_empty() {
@@ -587,18 +590,16 @@ impl Rule for Rule5aCReturnToParam {
             let func_instrs = get_function_instructions(ctx.graph, func.id);
             for instr in &func_instrs {
                 let kind = instr.attributes.get("kind").map(|s| s.as_str()).unwrap_or("");
-                let text = instr.attributes.get("text").map(|s| s.as_str()).unwrap_or("");
 
                 if kind != "return" {
                     continue;
                 }
 
-                let return_var = text.trim()
-                    .strip_prefix("return")
-                    .unwrap_or("")
-                    .trim()
-                    .trim_end_matches(';')
-                    .trim();
+                let return_var = instr.attributes.get("return_value").map(|s| s.as_str()).unwrap_or("").trim();
+
+                if return_var.is_empty() {
+                    continue;
+                }
 
                 for &(param_id, ref param_name) in &param_names {
                     if return_var == param_name.as_str() {
@@ -662,13 +663,15 @@ impl Rule for Rule5bCAssignReturnParam {
                     continue;
                 }
 
-                if let Some(eq_pos) = text.find('=') {
-                    let lhs_var = text[..eq_pos].trim()
-                        .split_whitespace().last().unwrap_or("").to_string();
-                    let rhs = text[eq_pos + 1..].trim();
+                let lhs_var = match instr.attributes.get("lhs_var") {
+                    Some(v) => v.clone(),
+                    None => continue,
+                };
+                let rhs = text.find('=').map(|pos| text[pos + 1..].trim()).unwrap_or("");
 
-                    let callee_names_in_text = extract_callee_names_from_text(text);
-                    for callee_name in &callee_names_in_text {
+                let callee_from_attr = instr.attributes.get("callee").cloned();
+                let callee_names_in_text = callee_from_attr.map(|c| vec![c]).unwrap_or_else(|| extract_callee_names_from_text(text));
+                for callee_name in &callee_names_in_text {
                         let callee_func_id = find_callee_function_by_name(ctx.graph, callee_name);
                         if let Some(cfid) = callee_func_id {
                             let callee_returns_param = function_returns_its_param(
@@ -715,7 +718,6 @@ impl Rule for Rule5bCAssignReturnParam {
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -736,18 +738,12 @@ impl Rule for Rule5cCReturnPropagate {
 
             for instr in &func_instrs {
                 let kind = instr.attributes.get("kind").map(|s| s.as_str()).unwrap_or("");
-                let text = instr.attributes.get("text").map(|s| s.as_str()).unwrap_or("");
 
                 if kind != "return" {
                     continue;
                 }
 
-                let return_var = text.trim()
-                    .strip_prefix("return")
-                    .unwrap_or("")
-                    .trim()
-                    .trim_end_matches(';')
-                    .trim();
+                let return_var = instr.attributes.get("return_value").map(|s| s.as_str()).unwrap_or("").trim();
 
                 if return_var.is_empty() {
                     continue;
@@ -761,10 +757,8 @@ impl Rule for Rule5cCReturnPropagate {
                         continue;
                     }
 
-                    if let Some(eq_pos) = other_text.find('=') {
-                        let lhs_var = other_text[..eq_pos].trim()
-                            .split_whitespace().last().unwrap_or("");
-                        if lhs_var == return_var {
+                    let lhs_var = other_instr.attributes.get("lhs_var").map(|s| s.as_str()).unwrap_or("");
+                    if lhs_var == return_var {
                             let instr_line = get_line_1indexed(ctx.graph, instr.id);
                             let instr_source = get_source_file(ctx.graph, instr.id);
                             let other_line = get_line_1indexed(ctx.graph, other_instr.id);
@@ -791,7 +785,6 @@ impl Rule for Rule5cCReturnPropagate {
                                 },
                             );
                         }
-                    }
                 }
             }
         }
@@ -819,7 +812,7 @@ impl Rule for Rule5dJniReturn {
 
             let source_file = get_source_file(ctx.graph, node.id);
             let method_line = get_line_1indexed(ctx.graph, node.id);
-            let short_method_name = node.name.rsplit('.').next().unwrap_or(&node.name);
+            let short_method_name = node.attributes.get("short_name").map(|s| s.as_str()).unwrap_or_else(|| node.name.rsplit('.').next().unwrap_or(&node.name));
 
             for edge in ctx.graph.outgoing_edges(node.id) {
                 if edge.relation != Relation::jni_bridge() {
@@ -925,7 +918,8 @@ impl Rule for Rule6JniParamPass {
 
             log::info!("[Rule6] Processing native method: {} (is_native={}, has_jni_edge={})", node.name, is_native_attr, has_jni_edge);
 
-            let short_name = node.name.rsplit('.').next().unwrap_or(&node.name)
+            let short_name = node.attributes.get("short_name").map(|s| s.as_str())
+                .unwrap_or_else(|| node.name.rsplit('.').next().unwrap_or(&node.name))
                 .split('(').next().unwrap_or(&node.name);
 
             let mut java_call_sites: Vec<(NodeId, String, String)> = Vec::new();
@@ -958,8 +952,8 @@ impl Rule for Rule6JniParamPass {
                     };
 
                     if sibling_has_calls {
-                        if let Some(eq_pos) = text.find('=') {
-                            let rhs = text[eq_pos + 1..].trim().to_string();
+                        if instr.attributes.get("lhs_var").is_some() {
+                            let rhs = text.find('=').map(|pos| text[pos + 1..].trim().to_string()).unwrap_or_default();
                             java_call_sites.push((instr.id, text.to_string(), rhs));
                         }
                     }
@@ -1037,7 +1031,7 @@ impl Rule for Rule6JniParamPass {
                                         let arg_var_name = get_node_display_name(ctx.graph, arg_id);
                                         let arg_line = get_line_1indexed(ctx.graph, arg_id);
                                         let arg_source = get_source_file(ctx.graph, arg_id);
-                                        let short_method = node.name.rsplit('.').next().unwrap_or(&node.name);
+                                        let short_method = node.attributes.get("short_name").map(|s| s.as_str()).unwrap_or_else(|| node.name.rsplit('.').next().unwrap_or(&node.name));
 
                                         ctx.push_edge(
                                             FlowEdge {
@@ -1062,6 +1056,90 @@ impl Rule for Rule6JniParamPass {
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Rule9-JavaReturnToParam: For Java methods that return one of their formal parameters,
+/// create a flow_to edge from the return instruction to the parameter node.
+/// This enables context-insensitive propagation: if `myReturningJavaFunction(x) { return x; }`,
+/// then the return value points to whatever the parameter points to.
+pub struct Rule9JavaReturnToParam;
+
+impl Rule for Rule9JavaReturnToParam {
+    fn name(&self) -> &str { "Rule9-JavaReturnToParam" }
+
+    fn apply(&self, ctx: &mut AnalysisContext) {
+        let method_type = NodeType::new("method");
+        let instr_type = NodeType::new("instruction");
+
+        let methods = ctx.graph.find_nodes_by_type(&method_type);
+
+        for method in &methods {
+            let method_params = get_formal_parameters(ctx.graph, method.id);
+            if method_params.is_empty() {
+                continue;
+            }
+
+            let param_names: Vec<(NodeId, String)> = method_params.iter().map(|&pid| {
+                let pname = ctx.graph.get_node(pid)
+                    .and_then(|n| n.attributes.get("name").cloned())
+                    .unwrap_or_default();
+                (pid, pname)
+            }).collect();
+
+            let method_instrs: Vec<_> = ctx.graph.find_nodes_by_type(&instr_type).iter()
+                .filter(|instr| {
+                    let parent = find_parent_method_name(ctx.graph, instr.id);
+                    parent == method.name
+                })
+                .cloned()
+                .collect();
+
+            for instr in &method_instrs {
+                let kind = instr.attributes.get("kind").map(|s| s.as_str()).unwrap_or("");
+
+                if kind != "return" {
+                    continue;
+                }
+
+                let return_var = instr.attributes.get("return_value").map(|s| s.as_str()).unwrap_or("").trim();
+
+                if return_var.is_empty() {
+                    continue;
+                }
+
+                for &(param_id, ref param_name) in &param_names {
+                    if return_var == param_name.as_str() {
+                        let instr_line = get_line_1indexed(ctx.graph, instr.id);
+                        let instr_source = get_source_file(ctx.graph, instr.id);
+                        let param_line = get_line_1indexed(ctx.graph, param_id);
+                        let param_source = get_source_file(ctx.graph, param_id);
+                        let method_source = get_source_file(ctx.graph, method.id);
+                        let short_method = method.attributes.get("short_name").map(|s| s.as_str()).unwrap_or_else(|| method.name.rsplit('.').next().unwrap_or(&method.name));
+
+                        ctx.push_edge(
+                            FlowEdge {
+                                from: instr.id, to: param_id,
+                                confidence: Confidence::May,
+                                rule: "Rule9-JavaReturnToParam".to_string(),
+                            },
+                            PointsToEdgeDetail {
+                                rule: "Rule9-JavaReturnToParam".to_string(),
+                                source_file: instr_source,
+                                source_line: instr_line,
+                                variable_name: format!("{}.return({})", short_method, return_var),
+                                variable_kind: "Java方法返回值".to_string(),
+                                target_file: if param_source.is_empty() { method_source } else { param_source },
+                                target_line: if param_line > 0 { param_line } else { get_line_1indexed(ctx.graph, method.id) },
+                                target_variable_name: format!("参数{}", param_name),
+                                target_variable_kind: "Java形参".to_string(),
+                                confidence: "May".to_string(),
+                            },
+                        );
                     }
                 }
             }

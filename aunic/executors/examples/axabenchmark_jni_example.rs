@@ -4,6 +4,7 @@ use aunic::{
     GlobalBlackboard, NodeType, init_logger,
     ExecutionDag,
     run_dag,
+    GraphCache,
 };
 use aunic_executors::{
     load_executors_from_toml,
@@ -22,13 +23,28 @@ fn main() {
     let project_root = manifest_dir.parent().and_then(|p| p.parent()).unwrap_or(&manifest_dir);
     unsafe { std::env::set_var("AUNI_PROJECT_ROOT", project_root); }
     let config_path = manifest_dir.join("examples").join("axabenchmark_jni_example").join("axabenchmark_jni.toml");
-    let blackboard = Arc::new(GlobalBlackboard::new());
 
     println!("=== Step 1: Load executors from TOML ===");
     println!("  Config: {:?}", config_path);
 
-    let (mut registry, task_configs) = load_executors_from_toml(&config_path)
+    let (mut registry, task_configs, cache_config) = load_executors_from_toml(&config_path)
         .expect("Failed to load executor config");
+
+    // Set up blackboard with optional cache
+    let blackboard = if let Some(ref cc) = cache_config {
+        let db_path = cc.db_path.as_ref().map(|p| std::path::PathBuf::from(p))
+            .unwrap_or_else(|| project_root.join(".auni").join("cache.db"));
+        println!("  Cache: enabled, db={}", db_path.display());
+        let cache = GraphCache::open(&db_path)
+            .expect("Failed to open cache database");
+        // Task-level incremental: graph starts empty, tasks will load from cache as needed
+        let bb = Arc::new(GlobalBlackboard::with_cache(cache));
+        println!("  Cache: task-level incremental enabled");
+        bb
+    } else {
+        println!("  Cache: disabled");
+        Arc::new(GlobalBlackboard::new())
+    };
 
     for name in registry.names() {
         let executor = registry.get(&name).unwrap();
@@ -185,5 +201,20 @@ fn main() {
     println!("  Passed: {}", total_passed);
     println!("  Failed: {}", total_failed);
     println!("  Graph: {} nodes, {} edges", total_nodes, total_edges);
+
+    // Manually persist cache and show stats
+    if let Err(e) = blackboard.persist_to_cache() {
+        println!("  Cache persist failed: {}", e);
+    } else if blackboard.has_cache() {
+        let graph = blackboard.graph();
+        println!("\n=== Cache ===");
+        println!("  Persisted: {} nodes, {} edges", graph.node_count(), graph.edge_count());
+        if let Some(cache) = blackboard.cache() {
+            if let Ok(stats) = cache.stats() {
+                println!("  Task results: {} tasks cached", stats.task_count);
+            }
+        }
+    }
+
     println!("\n=== ALL STEPS COMPLETED ===");
 }

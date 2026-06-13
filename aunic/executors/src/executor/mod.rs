@@ -56,14 +56,35 @@ pub struct ExecutorConfig {
 #[derive(Debug, Deserialize)]
 struct ExecutorConfigFile {
     executors: HashMap<String, ExecutorConfig>,
+    #[serde(default)]
+    cache: Option<CacheTomlConfig>,
 }
 
-pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegistry, HashMap<String, Vec<ExecutorTaskConfig>>), String> {
+#[derive(Debug, Deserialize)]
+struct CacheTomlConfig {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    db_path: Option<String>,
+}
+
+pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegistry, HashMap<String, Vec<ExecutorTaskConfig>>, Option<aunic::CacheConfig>), String> {
     let content = std::fs::read_to_string(path)
         .map_err(|e| format!("Failed to read config: {}", e))?;
 
     let config: ExecutorConfigFile = toml::from_str(&content)
         .map_err(|e| format!("Failed to parse config: {}", e))?;
+
+    let cache_config = config.cache.as_ref().and_then(|c| {
+        if c.enabled {
+            Some(aunic::CacheConfig {
+                enabled: true,
+                db_path: c.db_path.clone(),
+            })
+        } else {
+            None
+        }
+    });
 
     let config_dir = path.parent()
         .map(|p| p.to_string_lossy().to_string())
@@ -168,5 +189,5 @@ pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegis
         registry.register(executor);
     }
 
-    Ok((registry, task_configs))
+    Ok((registry, task_configs, cache_config))
 }

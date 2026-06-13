@@ -496,9 +496,101 @@ pub fn run_dag(
 
     let mut all_outputs = Vec::new();
     let mut provenance_map: HashMap<String, Provenance> = HashMap::new();
+    // Track output hashes per executor for content-addressable downstream caching
+    // Each executor may have multiple tasks, so we collect a Vec of hashes per executor
+    let mut output_hash_map: HashMap<String, Vec<String>> = HashMap::new();
+
+    // ── Detect circular dynamic dependencies ──
+    // Collect all tasks with their dynamically_enables declarations
+    let dynamic_dep_info: Vec<(String, String, Vec<(String, String)>)> = {
+        let mut info = Vec::new();
+        for (exec_name, tasks) in &task_configs {
+            if tasks.is_empty() {
+                info.push((exec_name.clone(), format!("{}-default", exec_name), Vec::new()));
+            } else {
+                for tc in tasks {
+                    let enables = tc.params.get("dynamically_enables")
+                        .map(|s| {
+                            s.split(',')
+                                .map(|p| {
+                                    let parts: Vec<&str> = p.trim().splitn(2, ':').collect();
+                                    if parts.len() == 2 {
+                                        (parts[0].to_string(), parts[1].to_string())
+                                    } else {
+                                        (p.trim().to_string(), String::new())
+                                    }
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    info.push((exec_name.clone(), tc.name.clone(), enables));
+                }
+            }
+        }
+        info
+    };
+    let circular_tasks = crate::cache::detect_circular_dynamic_deps(&dynamic_dep_info);
+
+    // Helper: check task-level cache and load results if hit.
+    // Returns Some((ExecutorOutput, output_hash)) if cache hit, None if cache miss.
+    let check_and_load_task_cache = |
+        input: &crate::cache::TaskInput,
+        config: &crate::cache::TaskConfig,
+        blackboard: &Arc<GlobalBlackboard>,
+    | -> Option<(ExecutorOutput, String)> {
+        let cache = blackboard.cache()?;
+        if let Some(record) = cache.check_task_cache(input, config) {
+            let (nodes_added, edges_added) = cache.load_task_results(&record, blackboard);
+            log::info!(target: "aunic::executor",
+                "[{}] Task cache hit: loaded {} nodes, {} edges from cache",
+                config.task_name, nodes_added, edges_added);
+            let output = ExecutorOutput::success(&config.task_name, nodes_added, edges_added)
+                .with_provenance(serde_json::from_str(&record.provenance_json)
+                    .unwrap_or_else(|_| Provenance::new(&config.executor_name, "", "cache")));
+            Some((output, record.output_hash))
+        } else {
+            None
+        }
+    };
+
+    // Helper: record task results to cache after execution.
+    // Returns the output hash for content-addressable downstream caching.
+    let record_task_output = |
+        input: &crate::cache::TaskInput,
+        config: &crate::cache::TaskConfig,
+        provenance: &Provenance,
+        blackboard: &Arc<GlobalBlackboard>,
+    | -> Option<String> {
+        let cache = match blackboard.cache() {
+            Some(c) => c,
+            None => return None,
+        };
+
+        // Collect node names and edge descriptors produced by this task
+        let graph = blackboard.graph();
+        let mut node_names = Vec::new();
+        let mut edge_descriptors = Vec::new();
+
+        for node in graph.all_nodes() {
+            node_names.push(node.name.clone());
+        }
+        for (_eid, edge) in graph.all_edges_with_ids() {
+            let from_name = graph.get_node(edge.from).map(|n| n.name.clone()).unwrap_or_default();
+            let to_name = graph.get_node(edge.to).map(|n| n.name.clone()).unwrap_or_default();
+            edge_descriptors.push(format!("{}|{}|{}", from_name, to_name, edge.relation.as_str()));
+        }
+
+        let output_hash = crate::cache::compute_output_hash(&node_names, &edge_descriptors);
+
+        if let Err(e) = cache.record_task_result(input, config, provenance, node_names, edge_descriptors) {
+            log::warn!(target: "aunic::cache", "Failed to record task result: {}", e);
+        }
+
+        Some(output_hash)
+    };
 
     for level in dag.execution_order() {
-        let mut spawned: Vec<std::thread::JoinHandle<Result<(String, Box<dyn Executor>, ExecutorOutput), String>>> = Vec::new();
+        let mut spawned: Vec<std::thread::JoinHandle<Result<(String, Box<dyn Executor>, ExecutorOutput, Option<String>), String>>> = Vec::new();
 
         for executor_name in level {
             let executor = registry.get_mut(executor_name)
@@ -510,9 +602,34 @@ pub fn run_dag(
                 .filter_map(|n| provenance_map.get(n).cloned())
                 .collect();
 
+            // Build upstream refs from dependency output hashes
+            // Combine all task output hashes from each dependency executor into one UpstreamRef
+            let upstream_refs: Vec<crate::cache::UpstreamRef> = dep_names
+                .iter()
+                .filter_map(|dep_name| {
+                    let hashes = output_hash_map.get(dep_name)?;
+                    // Combine all task output hashes for this executor
+                    let combined = crate::cache::compute_output_hash(
+                        &hashes.clone(),
+                        &[],
+                    );
+                    // Find a representative task_name for this dependency executor
+                    let dep_task_name = task_configs.get(dep_name)
+                        .and_then(|tasks| tasks.first())
+                        .map(|t| t.name.clone())
+                        .unwrap_or_else(|| format!("{}-default", dep_name));
+                    Some(crate::cache::UpstreamRef {
+                        executor_name: dep_name.clone(),
+                        task_name: dep_task_name,
+                        output_hash: combined,
+                    })
+                })
+                .collect();
+
             let incremental = executor.descriptor().incremental;
             let spawn_thread = executor.descriptor().spawn_thread;
             let executor_env = executor.descriptor().environment.clone();
+            let tool_type = executor.descriptor().executor_type.clone();
 
             let tasks = task_configs.get(executor_name)
                 .cloned()
@@ -520,84 +637,168 @@ pub fn run_dag(
 
             if tasks.is_empty() {
                 let resolved = executor_env.overlay(&EnvironmentConfig::default()).resolve();
+                let task_id = format!("{}-default", executor_name);
+                let task_config = ExecutorTaskConfig {
+                    name: task_id.clone(),
+                    source: String::new(),
+                    language: String::new(),
+                    params: HashMap::new(),
+                    environment: EnvironmentConfig::default(),
+                };
                 let context = TaskContext {
-                    task_id: format!("{}-default", executor_name),
+                    task_id: task_id.clone(),
                     blackboard: blackboard.clone(),
-                    task_config: ExecutorTaskConfig {
-                        name: format!("{}-default", executor_name),
-                        source: String::new(),
-                        language: String::new(),
-                        params: HashMap::new(),
-                        environment: EnvironmentConfig::default(),
-                    },
+                    task_config: task_config.clone(),
                     dependency_provenances: dependency_provenances.clone(),
                     incremental,
                     resolved_environment: resolved,
                 };
 
-                if incremental {
-                    match executor.check(&context) {
-                        CheckResult::CacheHit => {
-                            log::info!(target: "aunic::executor", "[{}] Cache hit, skipping", executor_name);
-                            continue;
+                let task_input = crate::cache::TaskInput::from_source(&task_config.source)
+                    .with_upstream(upstream_refs.clone());
+                let task_cfg = crate::cache::TaskConfig::from_parts(
+                    executor_name, &task_id, &tool_type,
+                    &task_config.language, &task_config.params,
+                );
+
+                // Check if this task is in a circular dynamic dependency → skip incremental
+                let is_circular = circular_tasks.contains(&(executor_name.to_string(), task_config.name.clone()));
+                let can_incremental = incremental && !task_cfg.interactive && !is_circular;
+
+                // Task-level cache check
+                if can_incremental {
+                    if let Some((cached_output, out_hash)) = check_and_load_task_cache(
+                        &task_input, &task_cfg, &blackboard,
+                    ) {
+                        if let Some(ref prov) = cached_output.provenance {
+                            provenance_map.insert(executor_name.clone(), prov.clone());
                         }
-                        CheckResult::CacheMiss => {}
+                        if !out_hash.is_empty() {
+                            output_hash_map.entry(executor_name.clone()).or_default().push(out_hash);
+                        }
+                        all_outputs.push(cached_output);
+                        continue;
                     }
                 }
 
                 if spawn_thread {
                     let name = executor_name.clone();
+                    let task_input_clone = task_input.clone();
+                    let task_cfg_clone = task_cfg.clone();
                     let boxed = registry.remove(&name)
                         .ok_or_else(|| format!("Failed to remove executor '{}' for spawning", name))?;
+                    let bb = blackboard.clone();
                     spawned.push(std::thread::spawn(move || {
                         let mut exec = boxed;
                         let output = exec.execute(context)?;
-                        Ok((name, exec, output))
+                        // Record task result to cache
+                        let out_hash = if output.success {
+                            if let Some(ref prov) = output.provenance {
+                                record_task_output(
+                                    &task_input_clone, &task_cfg_clone,
+                                    prov, &bb,
+                                )
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        Ok((name, exec, output, out_hash))
                     }));
                 } else {
                     let output = executor.execute(context)?;
                     if let Some(ref prov) = output.provenance {
                         provenance_map.insert(executor_name.clone(), prov.clone());
+                        if output.success {
+                            if let Some(out_hash) = record_task_output(
+                                &task_input, &task_cfg,
+                                prov, &blackboard,
+                            ) {
+                                output_hash_map.entry(executor_name.to_string()).or_default().push(out_hash);
+                            }
+                        }
                     }
                     all_outputs.push(output);
                 }
             } else {
                 for task_config in tasks {
                     let resolved = executor_env.overlay(&task_config.environment).resolve();
+                    let task_id = format!("{}-{}", executor_name, task_config.name);
                     let context = TaskContext {
-                        task_id: format!("{}-{}", executor_name, task_config.name),
+                        task_id: task_id.clone(),
                         blackboard: blackboard.clone(),
-                        task_config,
+                        task_config: task_config.clone(),
                         dependency_provenances: dependency_provenances.clone(),
                         incremental,
                         resolved_environment: resolved,
                     };
 
-                    if incremental {
-                        let executor = registry.get_mut(executor_name).unwrap();
-                        match executor.check(&context) {
-                            CheckResult::CacheHit => {
-                                log::info!(target: "aunic::executor", "[{}] Cache hit for task '{}', skipping", executor_name, context.task_id);
-                                continue;
+                    let task_input = crate::cache::TaskInput::from_source(&task_config.source)
+                        .with_upstream(upstream_refs.clone());
+                    let task_cfg = crate::cache::TaskConfig::from_parts(
+                        executor_name, &task_id, &tool_type,
+                        &task_config.language, &task_config.params,
+                    );
+
+                    // Check if this task is in a circular dynamic dependency → skip incremental
+                    let is_circular = circular_tasks.contains(&(executor_name.to_string(), task_config.name.clone()));
+                    let can_incremental = incremental && !task_cfg.interactive && !is_circular;
+
+                    // Task-level cache check
+                    if can_incremental {
+                        if let Some((cached_output, out_hash)) = check_and_load_task_cache(
+                            &task_input, &task_cfg, &blackboard,
+                        ) {
+                            if let Some(ref prov) = cached_output.provenance {
+                                provenance_map.insert(executor_name.clone(), prov.clone());
                             }
-                            CheckResult::CacheMiss => {}
+                            if !out_hash.is_empty() {
+                                output_hash_map.entry(executor_name.to_string()).or_default().push(out_hash);
+                            }
+                            all_outputs.push(cached_output);
+                            continue;
                         }
                     }
 
                     if spawn_thread {
                         let name = executor_name.clone();
+                        let task_input_clone = task_input.clone();
+                        let task_cfg_clone = task_cfg.clone();
                         let boxed = registry.remove(&name)
                             .ok_or_else(|| format!("Failed to remove executor '{}' for spawning", name))?;
+                        let bb = blackboard.clone();
                         spawned.push(std::thread::spawn(move || {
                             let mut exec = boxed;
                             let output = exec.execute(context)?;
-                            Ok((name, exec, output))
+                            // Record task result to cache
+                            let out_hash = if output.success {
+                                if let Some(ref prov) = output.provenance {
+                                    record_task_output(
+                                        &task_input_clone, &task_cfg_clone,
+                                        prov, &bb,
+                                    )
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            };
+                            Ok((name, exec, output, out_hash))
                         }));
                     } else {
                         let executor = registry.get_mut(executor_name).unwrap();
                         let output = executor.execute(context)?;
                         if let Some(ref prov) = output.provenance {
                             provenance_map.insert(executor_name.clone(), prov.clone());
+                            if output.success {
+                                if let Some(out_hash) = record_task_output(
+                                    &task_input, &task_cfg,
+                                    prov, &blackboard,
+                                ) {
+                                    output_hash_map.entry(executor_name.to_string()).or_default().push(out_hash);
+                                }
+                            }
                         }
                         all_outputs.push(output);
                     }
@@ -607,9 +808,14 @@ pub fn run_dag(
 
         for handle in spawned {
             match handle.join() {
-                Ok(Ok((name, exec, output))) => {
+                Ok(Ok((name, exec, output, out_hash))) => {
                     if let Some(ref prov) = output.provenance {
                         provenance_map.insert(name.clone(), prov.clone());
+                    }
+                    if let Some(hash) = out_hash {
+                        if !hash.is_empty() {
+                            output_hash_map.entry(name.clone()).or_default().push(hash);
+                        }
                     }
                     all_outputs.push(output);
                     registry.register(exec);
@@ -622,6 +828,12 @@ pub fn run_dag(
 
     blackboard.graph().log_stats("after_run_dag");
     crate::perf::log_memory("after_run_dag");
+
+    // Persist graph to cache if caching is enabled
+    if let Err(e) = blackboard.persist_to_cache() {
+        log::warn!(target: "aunic::cache", "Failed to persist graph to cache: {}", e);
+    }
+
     Ok(all_outputs)
 }
 

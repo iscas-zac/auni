@@ -179,6 +179,9 @@ impl Executor for PointsToExecutor {
 
         let mut flow_edges_added = 0;
         for fe in &flow_edges {
+            if graph.has_edge_with_relation(fe.from, fe.to, &Relation::flow_to()) {
+                continue;
+            }
             graph.create_edge(fe.from, fe.to, Relation::flow_to(), fe.confidence, provenance.clone());
             flow_edges_added += 1;
         }
