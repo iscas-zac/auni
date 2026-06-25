@@ -12,7 +12,7 @@ import {
     WorkersTreeDataProvider,
     fetchWorkers,
     AunicClient,
-} from 'aunic-vscode-common';
+} from './common';
 
 let client: LanguageClient | undefined;
 let outputChannel: vscode.OutputChannel;

@@ -158,6 +158,8 @@ pub struct ExternalToolExecutor {
     args: Vec<String>,
     environment: EnvironmentConfig,
     output_format: OutputFormat,
+    grpc_mode: bool,
+    grpc_port: u16,
     tool_version: Option<ToolVersionInfo>,
     cache: HashMap<String, String>,
 }
@@ -184,6 +186,8 @@ impl ExternalToolExecutor {
             args: Vec::new(),
             environment: EnvironmentConfig::default(),
             output_format: OutputFormat::Raw,
+            grpc_mode: false,
+            grpc_port: 0,
             tool_version: None,
             cache: HashMap::new(),
         }
@@ -217,6 +221,15 @@ impl ExternalToolExecutor {
     pub fn with_output_format(mut self, format: OutputFormat) -> Self {
         self.output_format = format;
         self
+    }
+
+    pub fn with_grpc_mode(mut self, grpc_mode: bool) -> Self {
+        self.grpc_mode = grpc_mode;
+        self
+    }
+
+    pub fn set_grpc_port(&mut self, port: u16) {
+        self.grpc_port = port;
     }
 
     fn probe_tool_version(executable: &str) -> Option<ToolVersionInfo> {
@@ -407,96 +420,145 @@ impl Executor for ExternalToolExecutor {
             command.arg(format!("--{}={}", key, value));
         }
 
+        // In gRPC mode, pass the gRPC port to the external tool
+        if self.grpc_mode && self.grpc_port > 0 {
+            command.arg(format!("--grpc-port={}", self.grpc_port));
+        }
+
         let command_str = format!("{} {}", self.executable, self.args.join(" "));
 
-        match command.output() {
-            Ok(output) => {
-                if !output.status.success() {
-                    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-                    self.state = ExecutorState::Failed(stderr.clone());
-                    return Ok(ExecutorOutput::failure(&context.task_config.name, &stderr));
-                }
-
-                let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-
-                if self.output_format == OutputFormat::GraphFragments {
-                    match Self::parse_graph_fragments(&stdout, &context.task_id) {
-                        Ok((nodes, edges)) => {
-                            let (nodes_added, edges_added) = context.blackboard.merge_fragment(
-                                &context.task_id,
-                                nodes,
-                                edges,
-                            );
-
-                            if !context.task_config.source.is_empty() {
-                                let env_fp = self.environment.fingerprint();
-                                let fp = CacheFingerprint::compute(
-                                    &context.task_config.source,
-                                    &self.tool_version,
-                                    &self.args,
-                                    &env_fp,
-                                );
-                                self.cache.insert(context.task_id.clone(), fp.to_key());
-                            }
-
-                            let mut prov = build_provenance(
-                                &self.descriptor.name,
-                                &self.descriptor.version,
-                                &self.descriptor.executor_type,
-                                &command_str,
-                                Some(std::path::Path::new(&expanded_source)),
-                                &context.dependency_provenances,
-                            );
-
-                            if let Some(ref tv) = self.tool_version {
-                                prov = prov.with_tool_dependencies(
-                                    serde_json::to_string(tv).unwrap_or_default()
-                                );
-                            }
-
-                            self.state = ExecutorState::Completed;
-                            Ok(ExecutorOutput::success(&context.task_config.name, nodes_added, edges_added)
-                                .with_provenance(prov))
-                        }
-                        Err(e) => {
-                            self.state = ExecutorState::Failed(e.clone());
-                            Ok(ExecutorOutput::failure(&context.task_config.name, &e))
-                        }
+        // In gRPC mode, the external tool sends fragments via gRPC instead of stdout.
+        // We still wait for the process to exit, but skip stdout parsing.
+        if self.grpc_mode && self.grpc_port > 0 {
+            match command.output() {
+                Ok(output) => {
+                    if !output.status.success() {
+                        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                        log::warn!(target: "aunic::executor", "[{}] process failed: {}", context.task_config.name, stderr);
+                        self.state = ExecutorState::Failed(stderr.clone());
+                        return Ok(ExecutorOutput::failure(&context.task_config.name, &stderr));
                     }
-                } else {
-                    let mut artifacts = HashMap::new();
-                    artifacts.insert("stdout".to_string(), stdout);
 
+                    // Fragments were merged by the Orchestrator via gRPC.
+                    // We don't know exact counts here, so report 0/0 — the blackboard
+                    // already has the data from the gRPC fragment path.
                     let mut prov = build_provenance(
                         &self.descriptor.name,
                         &self.descriptor.version,
                         &self.descriptor.executor_type,
                         &command_str,
-                        None,
+                        Some(std::path::Path::new(&expanded_source)),
                         &context.dependency_provenances,
                     );
-                    if let Some(code) = output.status.code() {
-                        prov = prov.with_toolchain_version(&code.to_string());
+
+                    if let Some(ref tv) = self.tool_version {
+                        prov = prov.with_tool_dependencies(
+                            serde_json::to_string(tv).unwrap_or_default()
+                        );
                     }
 
                     self.state = ExecutorState::Completed;
-                    Ok(ExecutorOutput {
-                        task_name: context.task_config.name.clone(),
-                        success: true,
-                        nodes_added: 0,
-                        edges_added: 0,
-                        error: None,
-                        artifacts,
-                        provenance: Some(prov),
-                    })
+                    Ok(ExecutorOutput::success(&context.task_config.name, 0, 0)
+                        .with_provenance(prov))
+                }
+                Err(e) => {
+                    self.state = ExecutorState::Failed(format!("{}", e));
+                    Ok(ExecutorOutput::failure(
+                        &context.task_config.name,
+                        &format!("Failed to spawn external tool: {}", e),
+                    ))
                 }
             }
-            Err(e) => {
-                self.state = ExecutorState::Failed(format!("{}", e));
-                Ok(ExecutorOutput::failure(
-                    &context.task_config.name,
-                    &format!("Failed to spawn external tool: {}", e),
-                ))
+        } else {
+            match command.output() {
+                Ok(output) => {
+                    if !output.status.success() {
+                        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                        self.state = ExecutorState::Failed(stderr.clone());
+                        return Ok(ExecutorOutput::failure(&context.task_config.name, &stderr));
+                    }
+
+                    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+
+                    if self.output_format == OutputFormat::GraphFragments {
+                        match Self::parse_graph_fragments(&stdout, &context.task_id) {
+                            Ok((nodes, edges)) => {
+                                let (nodes_added, edges_added) = context.blackboard.merge_fragment(
+                                    &context.task_id,
+                                    nodes,
+                                    edges,
+                                );
+
+                                if !context.task_config.source.is_empty() {
+                                    let env_fp = self.environment.fingerprint();
+                                    let fp = CacheFingerprint::compute(
+                                        &context.task_config.source,
+                                        &self.tool_version,
+                                        &self.args,
+                                        &env_fp,
+                                    );
+                                    self.cache.insert(context.task_id.clone(), fp.to_key());
+                                }
+
+                                let mut prov = build_provenance(
+                                    &self.descriptor.name,
+                                    &self.descriptor.version,
+                                    &self.descriptor.executor_type,
+                                    &command_str,
+                                    Some(std::path::Path::new(&expanded_source)),
+                                    &context.dependency_provenances,
+                                );
+
+                                if let Some(ref tv) = self.tool_version {
+                                    prov = prov.with_tool_dependencies(
+                                        serde_json::to_string(tv).unwrap_or_default()
+                                    );
+                                }
+
+                                self.state = ExecutorState::Completed;
+                                Ok(ExecutorOutput::success(&context.task_config.name, nodes_added, edges_added)
+                                    .with_provenance(prov))
+                            }
+                            Err(e) => {
+                                self.state = ExecutorState::Failed(e.clone());
+                                Ok(ExecutorOutput::failure(&context.task_config.name, &e))
+                            }
+                        }
+                    } else {
+                        let mut artifacts = HashMap::new();
+                        artifacts.insert("stdout".to_string(), stdout);
+
+                        let mut prov = build_provenance(
+                            &self.descriptor.name,
+                            &self.descriptor.version,
+                            &self.descriptor.executor_type,
+                            &command_str,
+                            None,
+                            &context.dependency_provenances,
+                        );
+                        if let Some(code) = output.status.code() {
+                            prov = prov.with_toolchain_version(&code.to_string());
+                        }
+
+                        self.state = ExecutorState::Completed;
+                        Ok(ExecutorOutput {
+                            task_name: context.task_config.name.clone(),
+                            success: true,
+                            nodes_added: 0,
+                            edges_added: 0,
+                            error: None,
+                            artifacts,
+                            provenance: Some(prov),
+                        })
+                    }
+                }
+                Err(e) => {
+                    self.state = ExecutorState::Failed(format!("{}", e));
+                    Ok(ExecutorOutput::failure(
+                        &context.task_config.name,
+                        &format!("Failed to spawn external tool: {}", e),
+                    ))
+                }
             }
         }
     }
@@ -525,5 +587,9 @@ impl Executor for ExternalToolExecutor {
 
     fn set_outputs(&mut self, outputs: Vec<aunic::executor::DataDescriptor>) {
         self.descriptor.outputs = outputs;
+    }
+
+    fn set_grpc_port(&mut self, port: u16) {
+        self.grpc_port = port;
     }
 }

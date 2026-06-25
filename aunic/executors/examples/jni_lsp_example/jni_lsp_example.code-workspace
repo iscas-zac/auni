@@ -1,0 +1,14 @@
+{
+  "folders": [
+    {
+      "name": "jni-lsp-project",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "files.exclude": {
+      "**/target": true,
+      "**/node_modules": true
+    }
+  }
+}

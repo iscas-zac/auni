@@ -1,5 +1,6 @@
 plugins {
     java
+    id("com.gradleup.shadow") version "9.4.1"
     id("com.google.protobuf") version "0.9.4"
 }
 
@@ -86,18 +87,21 @@ tasks.register<Jar>("fatJar") {
 
 tasks.register<Jar>("cfgWorkerJar") {
     group = "build"
-    description = "Creates a fat jar for the Java CFG worker"
+    dependsOn("shadowJar")
+    doLast {
+        val shadowJar = layout.buildDirectory.file("libs/auni-java-cfg-worker-${version}-all.jar").get().asFile
+        val targetJar = layout.buildDirectory.file("libs/auni-java-cfg-worker-${version}.jar").get().asFile
+        shadowJar.copyTo(targetJar, overwrite = true)
+    }
+}
+
+tasks.shadowJar {
+    archiveBaseName.set("auni-java-cfg-worker")
+    archiveClassifier.set("all")
+    mergeServiceFiles()
     manifest {
         attributes["Main-Class"] = "com.aunic.cfg.JavaCfgWorker"
     }
-    archiveBaseName.set("auni-java-cfg-worker")
-    from(
-        configurations.runtimeClasspath.get().map {
-            if (it.isDirectory) it else zipTree(it)
-        }
-    )
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    with(tasks.jar.get() as CopySpec)
 }
 
 tasks.register<Copy>("deployJar") {

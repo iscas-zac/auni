@@ -1,0 +1,20 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "type": "shell",
+      "command": "pixi",
+      "args": [
+        "run",
+        "npm",
+        "run",
+        "compile"
+      ],
+      "problemMatcher": [
+        "$tsc"
+      ],
+      "group": "build",
+      "label": "npm: compile"
+    }
+  ]
+}

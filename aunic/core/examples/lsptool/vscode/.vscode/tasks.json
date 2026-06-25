@@ -1,0 +1,43 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "type": "npm",
+      "script": "compile",
+      "problemMatcher": ["$tsc"],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "label": "npm: compile"
+    },
+    {
+      "label": "build-lsp-example",
+      "type": "shell",
+      "command": "pixi",
+      "args": [
+        "run",
+        "cargo",
+        "build",
+        "--example",
+        "lsp_example",
+        "--manifest-path",
+        "${workspaceFolder}/../../../Cargo.toml"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}/../../.."
+      },
+      "problemMatcher": ["$rustc"],
+      "group": "build"
+    },
+    {
+      "label": "build-all",
+      "dependsOn": ["npm: compile", "build-lsp-example"],
+      "dependsOrder": "parallel",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    }
+  ]
+}

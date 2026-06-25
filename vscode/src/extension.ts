@@ -15,7 +15,7 @@ import {
     fetchWorkers,
     registerTaskNotifications,
     AunicClient,
-} from 'aunic-vscode-common';
+} from './common';
 
 interface WorkerStatusChangedParams {
     [key: string]: any;

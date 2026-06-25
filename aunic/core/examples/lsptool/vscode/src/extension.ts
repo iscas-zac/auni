@@ -15,7 +15,7 @@ import {
     fetchWorkers,
     registerTaskNotifications,
     AunicClient,
-} from 'aunic-vscode-common';
+} from './common';
 
 let client: LanguageClient | undefined;
 let outputChannel: vscode.OutputChannel;

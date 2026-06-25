@@ -6,6 +6,7 @@ aunic/**/target/*
 aunic/**/logs/*
 aunic/**/examples/**/vscode/*
 !aunic/**/examples/**/vscode/src/
+!aunic/**/examples/**/vscode/.vscode/
 aunic/**/src/pb/*
 aunic/**/examples/**/.gradle/*
 aunic/**/examples/**/build/*
@@ -21,7 +22,14 @@ auni-java/target/*
 auni-java/build/*
 auni-java/.gradle/*
 auni-java/logs/*
+auni-java/**/*.class
+
+auni-clang/build/*
+auni-clang/logs/*
+auni-clang/generated/*
+
 
 logs/*
 output/
+.vscode-dev-data/
 

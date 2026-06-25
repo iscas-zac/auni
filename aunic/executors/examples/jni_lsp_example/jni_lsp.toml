@@ -1,0 +1,77 @@
+[executors.c_clang_analyzer]
+name = "c_clang_analyzer"
+version = "0.1.0"
+type = "external"
+incremental = true
+executable = "$AUNI_PROJECT_ROOT/auni-clang/build/auni-clang-worker"
+output_format = "graph_fragments"
+grpc_mode = true
+args = [
+    "-I", "$CONDA_PREFIX/lib/clang/22/include",
+    "-I", "$CONDA_PREFIX/lib/jvm/include",
+    "-I", "$CONDA_PREFIX/lib/jvm/include/linux",
+]
+
+[executors.c_clang_analyzer.environment]
+env_inherit = ["AUNI_PROJECT_ROOT", "CONDA_PREFIX"]
+
+[executors.c_clang_analyzer.inputs]
+source = { name = "source", type = { SourceCode = { languages = ["c", "cpp"] } } }
+
+[executors.c_clang_analyzer.outputs]
+nodes = { name = "nodes", type = { GraphNodes = { node_types = ["function", "method", "basic_block", "instruction", "cfg_entry"] } } }
+edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to", "contains", "control_flow"] } } }
+
+[[executors.c_clang_analyzer.tasks]]
+name = "parse-nativecalc"
+source = "c-src/nativecalc.c"
+
+[[executors.c_clang_analyzer.tasks]]
+name = "parse-helper"
+source = "c-src/helper.cpp"
+
+[executors.java_analyzer]
+name = "java_analyzer"
+version = "0.1.0"
+type = "external"
+incremental = true
+executable = "java"
+output_format = "graph_fragments"
+grpc_mode = true
+args = [
+    "-jar", "$AUNI_PROJECT_ROOT/auni-java/build/libs/auni-java-cfg-worker-0.1.0.jar",
+]
+
+[executors.java_analyzer.environment]
+env_inherit = ["AUNI_PROJECT_ROOT"]
+
+[executors.java_analyzer.inputs]
+source = { name = "source", type = { SourceCode = { languages = ["java"] } } }
+
+[executors.java_analyzer.outputs]
+nodes = { name = "nodes", type = { GraphNodes = { node_types = ["method", "basic_block", "instruction", "cfg_entry"] } } }
+edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to", "contains", "control_flow"] } } }
+
+[[executors.java_analyzer.tasks]]
+name = "parse-NativeCalculator"
+source = "java-src/com/example/jni/NativeCalculator.java"
+
+[[executors.java_analyzer.tasks]]
+name = "parse-DataProcessor"
+source = "java-src/com/example/jni/DataProcessor.java"
+
+[executors.jni_linker]
+name = "jni_linker"
+version = "0.1.0"
+type = "jni_linker"
+incremental = true
+
+[executors.jni_linker.inputs]
+methods = { name = "methods", type = { GraphNodes = { node_types = ["method"] } }, from = "java_analyzer" }
+functions = { name = "functions", type = { GraphNodes = { node_types = ["function"] } }, from = "c_clang_analyzer" }
+
+[executors.jni_linker.outputs]
+jni_edges = { name = "jni_edges", type = { GraphEdges = { relations = ["jni_bridge"] } } }
+
+[[executors.jni_linker.tasks]]
+name = "link-jni"

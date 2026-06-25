@@ -15,7 +15,7 @@ import {
     fetchWorkers as fetchWorkersCommon,
     registerTaskNotifications,
     AunicClient,
-} from 'aunic-vscode-common';
+} from './common';
 
 interface WorkerStatusChangedParams {
     [key: string]: any;
@@ -76,7 +76,7 @@ function log(message: string): void {
     console.log(message);
 }
 
-async function fetchWorkers(): Promise<import('aunic-vscode-common').ToolDescriptor[]> {
+async function fetchWorkers(): Promise<import('./common').ToolDescriptor[]> {
     return fetchWorkersCommon(client as AunicClient | null);
 }
 

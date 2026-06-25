@@ -1,0 +1,389 @@
+=== JNI LSP Analysis Results ===
+gRPC port: 50070
+Total: +0 nodes, +4 edges
+Graph: 155 nodes, 173 edges
+JNI bridge edges: 4
+  com.example.jni.NativeCalculator.multiply(int,int):int --jni_bridge--> Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint
+  com.example.jni.NativeCalculator.processString(String):String --jni_bridge--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring
+  com.example.jni.NativeCalculator.add(int,int):int --jni_bridge--> Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint
+  com.example.jni.NativeCalculator.computeFactorial(int):double --jni_bridge--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble
+
+All nodes:
+  [instruction] formatOutput(JNIEnv *,jobject,jstring):jstring__i3_call (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i2_assign (source: (unknown))
+  [parameter] com.example.jni.DataProcessor.processData(int[]):int#0:int[] (source: (unknown))
+  [parameter] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint#1:jobject (source: (unknown))
+  [basic_block] com.example.jni.DataProcessor.processData(int[]):int__BB1_foreach_header (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i7_return (source: (unknown))
+  [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c)
+  [parameter] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble#2:jint (source: (unknown))
+  [parameter] com.example.jni.DataProcessor.scaleData(int,int):int#0:int (source: (unknown))
+  [unknown] JNIEnv_::NewStringUTF(const char *):jstring (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint__BB1_after_return (source: (unknown))
+  [instruction] safeAdd(JNIEnv *,jobject,jint,jint):jint__i1_return (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i8_call (source: (unknown))
+  [parameter] formatOutput(JNIEnv *,jobject,jstring):jstring#2:jstring (source: (unknown))
+  [parameter] com.example.jni.DataProcessor.scaleData(int,int):int#1:int (source: (unknown))
+  [instruction] formatOutput(JNIEnv *,jobject,jstring):jstring__i2_other (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i5_other (source: (unknown))
+  [parameter] com.example.jni.NativeCalculator.add(int,int):int#1:int (source: (unknown))
+  [parameter] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint#2:jint (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint__BB0_entry (source: (unknown))
+  [unknown] malloc(size_t):void * (source: (unknown))
+  [unknown] processString(?) (source: (unknown))
+  [cfg_entry] com.example.jni.NativeCalculator.multiply(int,int):int__cfg_entry (source: (unknown))
+  [unknown] multiply(?,?) (source: (unknown))
+  [parameter] com.example.jni.NativeCalculator.multiply(int,int):int#0:int (source: (unknown))
+  [instruction] com.example.jni.DataProcessor.scaleData(int,int):int__i0_call (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i6_other (source: (unknown))
+  [unknown] println (source: (unknown))
+  [parameter] com.example.jni.NativeCalculator.add(int,int):int#0:int (source: (unknown))
+  [parameter] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring#0:JNIEnv * (source: (unknown))
+  [function] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c)
+  [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i1_call (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB7_for_body (source: (unknown))
+  [parameter] Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint#0:JNIEnv * (source: (unknown))
+  [parameter] safeAdd(JNIEnv *,jobject,jint,jint):jint#1:jobject (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB0_entry (source: (unknown))
+  [unknown] JNIEnv_::ReleaseStringUTFChars(jstring,const char *):void (source: (unknown))
+  [instruction] formatOutput(JNIEnv *,jobject,jstring):jstring__i5_return (source: (unknown))
+  [parameter] safeAdd(JNIEnv *,jobject,jint,jint):jint#3:jint (source: (unknown))
+  [parameter] safeAdd(JNIEnv *,jobject,jint,jint):jint#0:JNIEnv * (source: (unknown))
+  [instruction] com.example.jni.DataProcessor.formatResult(String,int):String__i1_return (source: (unknown))
+  [function] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c)
+  [basic_block] com.example.jni.DataProcessor.processData(int[]):int__BB7_after_return (source: (unknown))
+  [cfg_entry] com.example.jni.NativeCalculator.processString(String):String__cfg_entry (source: (unknown))
+  [unknown] add(?,?) (source: (unknown))
+  [method] formatOutput(JNIEnv *,jobject,jstring):jstring (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/helper.cpp)
+  [parameter] safeAdd(JNIEnv *,jobject,jint,jint):jint#2:jint (source: (unknown))
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i8_assign (source: (unknown))
+  [cfg_entry] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__cfg_entry (source: (unknown))
+  [method] com.example.jni.DataProcessor.processData(int[]):int (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/DataProcessor.java)
+  [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i4_assign (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i6_other (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i0_condition (source: (unknown))
+  [instruction] formatOutput(JNIEnv *,jobject,jstring):jstring__i1_assign (source: (unknown))
+  [instruction] formatOutput(JNIEnv *,jobject,jstring):jstring__i0_assign (source: (unknown))
+  [instruction] com.example.jni.DataProcessor.processData(int[]):int__i5_return (source: (unknown))
+  [cfg_entry] Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint__cfg_entry (source: (unknown))
+  [cfg_entry] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint__cfg_entry (source: (unknown))
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i7_call (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i3_call (source: (unknown))
+  [basic_block] com.example.jni.DataProcessor.processData(int[]):int__BB0_entry (source: (unknown))
+  [parameter] com.example.jni.NativeCalculator.main(String[]):void#0:String[] (source: (unknown))
+  [instruction] com.example.jni.DataProcessor.processData(int[]):int__i4_assign (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB8_for_update (source: (unknown))
+  [parameter] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint#3:jint (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i5_call (source: (unknown))
+  [method] com.example.jni.NativeCalculator.computeFactorial(int):double (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java)
+  [parameter] Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint#2:jint (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i1_return (source: (unknown))
+  [method] com.example.jni.NativeCalculator.processString(String):String (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java)
+  [method] com.example.jni.DataProcessor.formatResult(String,int):String (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/DataProcessor.java)
+  [basic_block] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB2_if_merge (source: (unknown))
+  [parameter] com.example.jni.NativeCalculator.computeFactorial(int):double#0:int (source: (unknown))
+  [parameter] formatOutput(JNIEnv *,jobject,jstring):jstring#1:jobject (source: (unknown))
+  [unknown] processString (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB9_for_exit (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i3_assign (source: (unknown))
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i0_assign (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint__BB1_after_return (source: (unknown))
+  [function] Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c)
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i11_assign (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint__i0_return (source: (unknown))
+  [parameter] com.example.jni.NativeCalculator.multiply(int,int):int#1:int (source: (unknown))
+  [basic_block] formatOutput(JNIEnv *,jobject,jstring):jstring__BB1_after_return (source: (unknown))
+  [parameter] com.example.jni.DataProcessor.formatResult(String,int):String#0:String (source: (unknown))
+  [basic_block] com.example.jni.DataProcessor.processData(int[]):int__BB3_foreach_exit (source: (unknown))
+  [cfg_entry] com.example.jni.NativeCalculator.add(int,int):int__cfg_entry (source: (unknown))
+  [method] safeAdd(JNIEnv *,jobject,jint,jint):jint (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/helper.cpp)
+  [instruction] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i2_assign (source: (unknown))
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i1_call (source: (unknown))
+  [basic_block] safeAdd(JNIEnv *,jobject,jint,jint):jint__BB1_after_return (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint__i0_return (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i0_assign (source: (unknown))
+  [parameter] com.example.jni.DataProcessor.formatResult(String,int):String#1:int (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB1_if_then (source: (unknown))
+  [method] com.example.jni.NativeCalculator.main(String[]):void (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java)
+  [parameter] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble#1:jobject (source: (unknown))
+  [instruction] com.example.jni.DataProcessor.processData(int[]):int__i0_assign (source: (unknown))
+  [basic_block] com.example.jni.DataProcessor.formatResult(String,int):String__BB1_after_return (source: (unknown))
+  [basic_block] formatOutput(JNIEnv *,jobject,jstring):jstring__BB0_entry (source: (unknown))
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i6_call (source: (unknown))
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i3_call (source: (unknown))
+  [cfg_entry] com.example.jni.NativeCalculator.main(String[]):void__cfg_entry (source: (unknown))
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i12_call (source: (unknown))
+  [cfg_entry] com.example.jni.NativeCalculator.computeFactorial(int):double__cfg_entry (source: (unknown))
+  [cfg_entry] com.example.jni.DataProcessor.scaleData(int,int):int__cfg_entry (source: (unknown))
+  [parameter] Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint#3:jint (source: (unknown))
+  [unknown] snprintf(char *__restrict,size_t,const char *__restrict):int (source: (unknown))
+  [unknown] multiply (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i4_condition (source: (unknown))
+  [cfg_entry] formatOutput(JNIEnv *,jobject,jstring):jstring__cfg_entry (source: (unknown))
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i2_assign (source: (unknown))
+  [method] com.example.jni.DataProcessor.scaleData(int,int):int (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/DataProcessor.java)
+  [unknown] free(void *):void (source: (unknown))
+  [instruction] com.example.jni.DataProcessor.processData(int[]):int__i3_call (source: (unknown))
+  [unknown] println(?) (source: (unknown))
+  [parameter] formatOutput(JNIEnv *,jobject,jstring):jstring#0:JNIEnv * (source: (unknown))
+  [cfg_entry] safeAdd(JNIEnv *,jobject,jint,jint):jint__cfg_entry (source: (unknown))
+  [instruction] safeAdd(JNIEnv *,jobject,jint,jint):jint__i0_assign (source: (unknown))
+  [parameter] Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint#1:jobject (source: (unknown))
+  [parameter] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring#1:jobject (source: (unknown))
+  [instruction] com.example.jni.DataProcessor.processData(int[]):int__i1_assign (source: (unknown))
+  [cfg_entry] com.example.jni.DataProcessor.processData(int[]):int__cfg_entry (source: (unknown))
+  [basic_block] com.example.jni.DataProcessor.formatResult(String,int):String__BB0_entry (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i7_assign (source: (unknown))
+  [parameter] com.example.jni.NativeCalculator.processString(String):String#0:String (source: (unknown))
+  [basic_block] com.example.jni.DataProcessor.scaleData(int,int):int__BB0_entry (source: (unknown))
+  [parameter] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring#2:jstring (source: (unknown))
+  [basic_block] com.example.jni.DataProcessor.processData(int[]):int__BB2_foreach_body (source: (unknown))
+  [unknown] strlen(const char *):size_t (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry (source: (unknown))
+  [instruction] com.example.jni.DataProcessor.formatResult(String,int):String__i0_call (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB6_for_header (source: (unknown))
+  [basic_block] safeAdd(JNIEnv *,jobject,jint,jint):jint__BB0_entry (source: (unknown))
+  [method] com.example.jni.NativeCalculator.add(int,int):int (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java)
+  [basic_block] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB1_after_return (source: (unknown))
+  [cfg_entry] com.example.jni.DataProcessor.formatResult(String,int):String__cfg_entry (source: (unknown))
+  [instruction] com.example.jni.DataProcessor.processData(int[]):int__i2_condition (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint__BB0_entry (source: (unknown))
+  [basic_block] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB14_after_return (source: (unknown))
+  [basic_block] com.example.jni.NativeCalculator.main(String[]):void__BB0_entry (source: (unknown))
+  [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i9_return (source: (unknown))
+  [unknown] JNIEnv_::GetStringUTFChars(jstring,jboolean *):const char * (source: (unknown))
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i9_call (source: (unknown))
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i4_call (source: (unknown))
+  [cfg_entry] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__cfg_entry (source: (unknown))
+  [instruction] com.example.jni.DataProcessor.scaleData(int,int):int__i1_return (source: (unknown))
+  [instruction] formatOutput(JNIEnv *,jobject,jstring):jstring__i4_call (source: (unknown))
+  [parameter] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble#0:JNIEnv * (source: (unknown))
+  [parameter] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint#0:JNIEnv * (source: (unknown))
+  [unknown] add (source: (unknown))
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i10_call (source: (unknown))
+  [method] com.example.jni.NativeCalculator.multiply(int,int):int (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java)
+  [instruction] com.example.jni.NativeCalculator.main(String[]):void__i5_assign (source: (unknown))
+  [basic_block] com.example.jni.DataProcessor.scaleData(int,int):int__BB1_after_return (source: (unknown))
+
+All edges:
+  safeAdd(JNIEnv *,jobject,jint,jint):jint__BB0_entry --contains--> safeAdd(JNIEnv *,jobject,jint,jint):jint__i1_return
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i3_call
+  com.example.jni.NativeCalculator.add(int,int):int --contains--> com.example.jni.NativeCalculator.add(int,int):int__cfg_entry
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring --parameter_to--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring#2:jstring
+  Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint#0:JNIEnv *
+  Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint --contains--> Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint__cfg_entry
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB9_for_exit --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i7_return
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i8_call --calls--> free(void *):void
+  formatOutput(JNIEnv *,jobject,jstring):jstring --calls--> JNIEnv_::ReleaseStringUTFChars(jstring,const char *):void
+  Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint --parameter_to--> Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint#0:JNIEnv *
+  com.example.jni.DataProcessor.formatResult(String,int):String --parameter_to--> com.example.jni.DataProcessor.formatResult(String,int):String#1:int
+  com.example.jni.NativeCalculator.main(String[]):void__i9_call --calls--> println
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring --parameter_to--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring#1:jobject
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB6_for_header --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i4_condition
+  safeAdd(JNIEnv *,jobject,jint,jint):jint --parameter_to--> safeAdd(JNIEnv *,jobject,jint,jint):jint#0:JNIEnv *
+  com.example.jni.DataProcessor.processData(int[]):int__cfg_entry --contains--> com.example.jni.DataProcessor.processData(int[]):int__BB2_foreach_body
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB9_for_exit
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i10_call
+  com.example.jni.DataProcessor.processData(int[]):int --parameter_to--> com.example.jni.DataProcessor.processData(int[]):int#0:int[]
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble --parameter_to--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble#1:jobject
+  Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint#2:jint
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i0_assign
+  com.example.jni.NativeCalculator.main(String[]):void__cfg_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__BB0_entry
+  com.example.jni.NativeCalculator.processString(String):String --contains--> com.example.jni.NativeCalculator.processString(String):String__cfg_entry
+  com.example.jni.DataProcessor.processData(int[]):int__cfg_entry --contains--> com.example.jni.DataProcessor.processData(int[]):int__BB3_foreach_exit
+  com.example.jni.NativeCalculator.processString(String):String --parameter_to--> com.example.jni.NativeCalculator.processString(String):String#0:String
+  com.example.jni.DataProcessor.scaleData(int,int):int --parameter_to--> com.example.jni.DataProcessor.scaleData(int,int):int#1:int
+  formatOutput(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> formatOutput(JNIEnv *,jobject,jstring):jstring__i2_other
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i4_call
+  com.example.jni.DataProcessor.processData(int[]):int__BB0_entry --control_flow--> com.example.jni.DataProcessor.processData(int[]):int__BB1_foreach_header
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB0_entry --control_flow--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB2_if_merge
+  safeAdd(JNIEnv *,jobject,jint,jint):jint --parameter_to--> safeAdd(JNIEnv *,jobject,jint,jint):jint#1:jobject
+  com.example.jni.DataProcessor.processData(int[]):int__BB3_foreach_exit --contains--> com.example.jni.DataProcessor.processData(int[]):int__i5_return
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring --calls--> malloc(size_t):void *
+  com.example.jni.DataProcessor.processData(int[]):int__BB0_entry --contains--> com.example.jni.DataProcessor.processData(int[]):int__i1_assign
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i2_assign
+  com.example.jni.NativeCalculator.main(String[]):void --contains--> com.example.jni.NativeCalculator.main(String[]):void__cfg_entry
+  com.example.jni.NativeCalculator.main(String[]):void__i1_call --calls--> com.example.jni.NativeCalculator.add(int,int):int
+  com.example.jni.NativeCalculator.main(String[]):void__i7_call --calls--> com.example.jni.NativeCalculator.processString(String):String
+  com.example.jni.DataProcessor.processData(int[]):int__cfg_entry --contains--> com.example.jni.DataProcessor.processData(int[]):int__BB0_entry
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i4_assign
+  com.example.jni.DataProcessor.scaleData(int,int):int__BB0_entry --contains--> com.example.jni.DataProcessor.scaleData(int,int):int__i0_call
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB2_if_merge --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i3_assign
+  com.example.jni.DataProcessor.scaleData(int,int):int --contains--> com.example.jni.DataProcessor.scaleData(int,int):int__cfg_entry
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i5_call
+  com.example.jni.NativeCalculator.computeFactorial(int):double --contains--> com.example.jni.NativeCalculator.computeFactorial(int):double__cfg_entry
+  formatOutput(JNIEnv *,jobject,jstring):jstring --parameter_to--> formatOutput(JNIEnv *,jobject,jstring):jstring#2:jstring
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i5_call --calls--> snprintf(char *__restrict,size_t,const char *__restrict):int
+  com.example.jni.DataProcessor.scaleData(int,int):int__cfg_entry --contains--> com.example.jni.DataProcessor.scaleData(int,int):int__BB0_entry
+  formatOutput(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> formatOutput(JNIEnv *,jobject,jstring):jstring__i3_call
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i3_call --calls--> malloc(size_t):void *
+  com.example.jni.DataProcessor.processData(int[]):int__cfg_entry --contains--> com.example.jni.DataProcessor.processData(int[]):int__BB7_after_return
+  com.example.jni.DataProcessor.processData(int[]):int --contains--> com.example.jni.DataProcessor.processData(int[]):int__cfg_entry
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble --parameter_to--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble#2:jint
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB2_if_merge --control_flow--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB6_for_header
+  com.example.jni.DataProcessor.formatResult(String,int):String__BB0_entry --contains--> com.example.jni.DataProcessor.formatResult(String,int):String__i0_call
+  com.example.jni.DataProcessor.formatResult(String,int):String__i0_call --calls--> processString
+  com.example.jni.NativeCalculator.main(String[]):void --parameter_to--> com.example.jni.NativeCalculator.main(String[]):void#0:String[]
+  Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint --parameter_to--> Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint#1:jobject
+  com.example.jni.NativeCalculator.multiply(int,int):int --parameter_to--> com.example.jni.NativeCalculator.multiply(int,int):int#1:int
+  formatOutput(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> formatOutput(JNIEnv *,jobject,jstring):jstring__i1_assign
+  com.example.jni.DataProcessor.processData(int[]):int__BB2_foreach_body --contains--> com.example.jni.DataProcessor.processData(int[]):int__i3_call
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB6_for_header
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i3_call
+  safeAdd(JNIEnv *,jobject,jint,jint):jint__BB0_entry --contains--> safeAdd(JNIEnv *,jobject,jint,jint):jint__i0_assign
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB1_if_then
+  com.example.jni.NativeCalculator.computeFactorial(int):double --parameter_to--> com.example.jni.NativeCalculator.computeFactorial(int):double#0:int
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring --calls--> free(void *):void
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i8_assign
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i12_call
+  Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint__BB0_entry
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i0_condition
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB8_for_update
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB1_after_return
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i5_assign
+  formatOutput(JNIEnv *,jobject,jstring):jstring__i3_call --calls--> JNIEnv_::ReleaseStringUTFChars(jstring,const char *):void
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB7_for_body --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i5_other
+  com.example.jni.DataProcessor.formatResult(String,int):String__BB0_entry --contains--> com.example.jni.DataProcessor.formatResult(String,int):String__i1_return
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble --parameter_to--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble#0:JNIEnv *
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__cfg_entry
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i0_assign
+  formatOutput(JNIEnv *,jobject,jstring):jstring__cfg_entry --contains--> formatOutput(JNIEnv *,jobject,jstring):jstring__BB0_entry
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i1_call
+  Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint__i0_return
+  Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint__BB0_entry
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB7_for_body
+  com.example.jni.NativeCalculator.add(int,int):int --parameter_to--> com.example.jni.NativeCalculator.add(int,int):int#1:int
+  com.example.jni.DataProcessor.scaleData(int,int):int__BB0_entry --contains--> com.example.jni.DataProcessor.scaleData(int,int):int__i1_return
+  formatOutput(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> formatOutput(JNIEnv *,jobject,jstring):jstring__i5_return
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring --calls--> snprintf(char *__restrict,size_t,const char *__restrict):int
+  Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint__BB1_after_return
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB0_entry --control_flow--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB1_if_then
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i6_call
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__cfg_entry
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i9_return
+  com.example.jni.DataProcessor.processData(int[]):int__BB2_foreach_body --control_flow--> com.example.jni.DataProcessor.processData(int[]):int__BB1_foreach_header
+  com.example.jni.DataProcessor.processData(int[]):int__BB1_foreach_header --contains--> com.example.jni.DataProcessor.processData(int[]):int__i2_condition
+  formatOutput(JNIEnv *,jobject,jstring):jstring --parameter_to--> formatOutput(JNIEnv *,jobject,jstring):jstring#0:JNIEnv *
+  com.example.jni.NativeCalculator.multiply(int,int):int --contains--> com.example.jni.NativeCalculator.multiply(int,int):int__cfg_entry
+  com.example.jni.DataProcessor.formatResult(String,int):String --contains--> com.example.jni.DataProcessor.formatResult(String,int):String__cfg_entry
+  com.example.jni.DataProcessor.formatResult(String,int):String --calls--> processString(?)
+  com.example.jni.DataProcessor.formatResult(String,int):String__cfg_entry --contains--> com.example.jni.DataProcessor.formatResult(String,int):String__BB1_after_return
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i6_other
+  com.example.jni.NativeCalculator.main(String[]):void --calls--> println(?)
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i7_call
+  com.example.jni.DataProcessor.processData(int[]):int__BB2_foreach_body --contains--> com.example.jni.DataProcessor.processData(int[]):int__i4_assign
+  com.example.jni.NativeCalculator.add(int,int):int --parameter_to--> com.example.jni.NativeCalculator.add(int,int):int#0:int
+  formatOutput(JNIEnv *,jobject,jstring):jstring --contains--> formatOutput(JNIEnv *,jobject,jstring):jstring__cfg_entry
+  safeAdd(JNIEnv *,jobject,jint,jint):jint --contains--> safeAdd(JNIEnv *,jobject,jint,jint):jint__cfg_entry
+  com.example.jni.DataProcessor.processData(int[]):int__BB0_entry --contains--> com.example.jni.DataProcessor.processData(int[]):int__i0_assign
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i11_assign
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB0_entry
+  com.example.jni.NativeCalculator.main(String[]):void__BB0_entry --contains--> com.example.jni.NativeCalculator.main(String[]):void__i9_call
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB7_for_body --control_flow--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB8_for_update
+  com.example.jni.DataProcessor.processData(int[]):int__i3_call --calls--> add
+  com.example.jni.NativeCalculator.multiply(int,int):int --jni_bridge--> Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i8_call
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring --parameter_to--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring#0:JNIEnv *
+  formatOutput(JNIEnv *,jobject,jstring):jstring --calls--> JNIEnv_::NewStringUTF(const char *):jstring
+  com.example.jni.NativeCalculator.processString(String):String --jni_bridge--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB14_after_return
+  com.example.jni.DataProcessor.formatResult(String,int):String__cfg_entry --contains--> com.example.jni.DataProcessor.formatResult(String,int):String__BB0_entry
+  com.example.jni.DataProcessor.scaleData(int,int):int__cfg_entry --contains--> com.example.jni.DataProcessor.scaleData(int,int):int__BB1_after_return
+  safeAdd(JNIEnv *,jobject,jint,jint):jint --parameter_to--> safeAdd(JNIEnv *,jobject,jint,jint):jint#3:jint
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB1_if_then --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i1_return
+  formatOutput(JNIEnv *,jobject,jstring):jstring --calls--> JNIEnv_::GetStringUTFChars(jstring,jboolean *):const char *
+  Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint__BB1_after_return
+  com.example.jni.DataProcessor.scaleData(int,int):int__i0_call --calls--> multiply
+  com.example.jni.NativeCalculator.main(String[]):void__i4_call --calls--> com.example.jni.NativeCalculator.multiply(int,int):int
+  com.example.jni.NativeCalculator.main(String[]):void --calls--> com.example.jni.NativeCalculator.add(int,int):int
+  com.example.jni.DataProcessor.formatResult(String,int):String --parameter_to--> com.example.jni.DataProcessor.formatResult(String,int):String#0:String
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB6_for_header --control_flow--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB7_for_body
+  formatOutput(JNIEnv *,jobject,jstring):jstring__i4_call --calls--> JNIEnv_::NewStringUTF(const char *):jstring
+  com.example.jni.DataProcessor.scaleData(int,int):int --calls--> multiply(?,?)
+  Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint__i0_return
+  com.example.jni.DataProcessor.scaleData(int,int):int --parameter_to--> com.example.jni.DataProcessor.scaleData(int,int):int#0:int
+  com.example.jni.NativeCalculator.main(String[]):void__i12_call --calls--> println
+  com.example.jni.NativeCalculator.multiply(int,int):int --parameter_to--> com.example.jni.NativeCalculator.multiply(int,int):int#0:int
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__cfg_entry --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB2_if_merge
+  com.example.jni.NativeCalculator.main(String[]):void__i6_call --calls--> println
+  Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint --parameter_to--> Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint#3:jint
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB2_if_merge --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i2_assign
+  Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint#3:jint
+  safeAdd(JNIEnv *,jobject,jint,jint):jint__cfg_entry --contains--> safeAdd(JNIEnv *,jobject,jint,jint):jint__BB0_entry
+  com.example.jni.DataProcessor.processData(int[]):int__BB1_foreach_header --control_flow--> com.example.jni.DataProcessor.processData(int[]):int__BB3_foreach_exit
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB8_for_update --contains--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__i6_other
+  formatOutput(JNIEnv *,jobject,jstring):jstring__cfg_entry --contains--> formatOutput(JNIEnv *,jobject,jstring):jstring__BB1_after_return
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i1_call
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring --calls--> strlen(const char *):size_t
+  com.example.jni.NativeCalculator.main(String[]):void --calls--> com.example.jni.NativeCalculator.multiply(int,int):int
+  com.example.jni.NativeCalculator.main(String[]):void__i3_call --calls--> println
+  com.example.jni.NativeCalculator.main(String[]):void --calls--> com.example.jni.NativeCalculator.computeFactorial(int):double
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i2_assign
+  formatOutput(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> formatOutput(JNIEnv *,jobject,jstring):jstring__i0_assign
+  com.example.jni.NativeCalculator.main(String[]):void --calls--> com.example.jni.NativeCalculator.processString(String):String
+  safeAdd(JNIEnv *,jobject,jint,jint):jint__cfg_entry --contains--> safeAdd(JNIEnv *,jobject,jint,jint):jint__BB1_after_return
+  formatOutput(JNIEnv *,jobject,jstring):jstring --parameter_to--> formatOutput(JNIEnv *,jobject,jstring):jstring#1:jobject
+  Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint --parameter_to--> Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint#2:jint
+  formatOutput(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> formatOutput(JNIEnv *,jobject,jstring):jstring__i4_call
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB6_for_header --control_flow--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB9_for_exit
+  Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB8_for_update --control_flow--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble__BB6_for_header
+  Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --contains--> Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint__cfg_entry
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__BB0_entry --contains--> Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i7_assign
+  com.example.jni.NativeCalculator.main(String[]):void__i10_call --calls--> com.example.jni.NativeCalculator.computeFactorial(int):double
+  com.example.jni.DataProcessor.processData(int[]):int --calls--> add(?,?)
+  Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i1_call --calls--> strlen(const char *):size_t
+  com.example.jni.NativeCalculator.add(int,int):int --jni_bridge--> Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint
+  com.example.jni.DataProcessor.processData(int[]):int__cfg_entry --contains--> com.example.jni.DataProcessor.processData(int[]):int__BB1_foreach_header
+  Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint#1:jobject
+  com.example.jni.NativeCalculator.computeFactorial(int):double --jni_bridge--> Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble
+  safeAdd(JNIEnv *,jobject,jint,jint):jint --parameter_to--> safeAdd(JNIEnv *,jobject,jint,jint):jint#2:jint
+  com.example.jni.DataProcessor.processData(int[]):int__BB1_foreach_header --control_flow--> com.example.jni.DataProcessor.processData(int[]):int__BB2_foreach_body
+
+=== Hover Index (debug) ===
+Total file/line entries: 21
+  NativeCalculator.java:8 col[0-4294967295] [method] com.example.jni.NativeCalculator.processString(String):String --parameter_to--> [parameter] com.example.jni.NativeCalculator.processString(String):String#0:String
+  NativeCalculator.java:8 col[0-4294967295] [instruction] com.example.jni.NativeCalculator.main(String[]):void__i7_call --calls--> [method] com.example.jni.NativeCalculator.processString(String):String
+  NativeCalculator.java:8 col[0-4294967295] [method] com.example.jni.NativeCalculator.processString(String):String --jni_bridge--> [function] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring
+  NativeCalculator.java:8 col[0-4294967295] [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [method] com.example.jni.NativeCalculator.processString(String):String
+  NativeCalculator.java:6 col[0-4294967295] [instruction] com.example.jni.NativeCalculator.main(String[]):void__i1_call --calls--> [method] com.example.jni.NativeCalculator.add(int,int):int
+  NativeCalculator.java:6 col[0-4294967295] [method] com.example.jni.NativeCalculator.add(int,int):int --parameter_to--> [parameter] com.example.jni.NativeCalculator.add(int,int):int#1:int
+  NativeCalculator.java:6 col[0-4294967295] [method] com.example.jni.NativeCalculator.add(int,int):int --parameter_to--> [parameter] com.example.jni.NativeCalculator.add(int,int):int#0:int
+  NativeCalculator.java:6 col[0-4294967295] [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [method] com.example.jni.NativeCalculator.add(int,int):int
+  NativeCalculator.java:6 col[0-4294967295] [method] com.example.jni.NativeCalculator.add(int,int):int --jni_bridge--> [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint
+  NativeCalculator.java:7 col[0-4294967295] [method] com.example.jni.NativeCalculator.multiply(int,int):int --parameter_to--> [parameter] com.example.jni.NativeCalculator.multiply(int,int):int#1:int
+  NativeCalculator.java:7 col[0-4294967295] [method] com.example.jni.NativeCalculator.multiply(int,int):int --jni_bridge--> [function] Java_com_example_jni_NativeCalculator_multiply(JNIEnv *,jobject,jint,jint):jint
+  NativeCalculator.java:7 col[0-4294967295] [instruction] com.example.jni.NativeCalculator.main(String[]):void__i4_call --calls--> [method] com.example.jni.NativeCalculator.multiply(int,int):int
+  NativeCalculator.java:7 col[0-4294967295] [method] com.example.jni.NativeCalculator.multiply(int,int):int --parameter_to--> [parameter] com.example.jni.NativeCalculator.multiply(int,int):int#0:int
+  NativeCalculator.java:7 col[0-4294967295] [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [method] com.example.jni.NativeCalculator.multiply(int,int):int
+  NativeCalculator.java:18 col[8-56] [instruction] com.example.jni.NativeCalculator.main(String[]):void__i6_call --calls--> [unknown] println
+  nativecalc.c:13 col[14-25] [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i1_call --calls--> [unknown] strlen(const char *):size_t
+  NativeCalculator.java:14 col[18-33] [instruction] com.example.jni.NativeCalculator.main(String[]):void__i1_call --calls--> [method] com.example.jni.NativeCalculator.add(int,int):int
+  NativeCalculator.java:21 col[8-65] [instruction] com.example.jni.NativeCalculator.main(String[]):void__i9_call --calls--> [unknown] println
+  DataProcessor.java:8 col[0-4294967295] [method] com.example.jni.DataProcessor.processData(int[]):int --parameter_to--> [parameter] com.example.jni.DataProcessor.processData(int[]):int#0:int[]
+  DataProcessor.java:8 col[0-4294967295] [method] com.example.jni.DataProcessor.processData(int[]):int --calls--> [unknown] add(?,?)
+  DataProcessor.java:17 col[15-48] [instruction] com.example.jni.DataProcessor.scaleData(int,int):int__i0_call --calls--> [unknown] multiply
+  nativecalc.c:14 col[27-42] [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i3_call --calls--> [unknown] malloc(size_t):void *
+  DataProcessor.java:16 col[0-4294967295] [method] com.example.jni.DataProcessor.scaleData(int,int):int --parameter_to--> [parameter] com.example.jni.DataProcessor.scaleData(int,int):int#1:int
+  DataProcessor.java:16 col[0-4294967295] [method] com.example.jni.DataProcessor.scaleData(int,int):int --calls--> [unknown] multiply(?,?)
+  DataProcessor.java:16 col[0-4294967295] [method] com.example.jni.DataProcessor.scaleData(int,int):int --parameter_to--> [parameter] com.example.jni.DataProcessor.scaleData(int,int):int#0:int
+  NativeCalculator.java:17 col[22-40] [instruction] com.example.jni.NativeCalculator.main(String[]):void__i4_call --calls--> [method] com.example.jni.NativeCalculator.multiply(int,int):int
+  helper.cpp:19 col[11-44] [instruction] formatOutput(JNIEnv *,jobject,jstring):jstring__i4_call --calls--> [unknown] JNIEnv_::NewStringUTF(const char *):jstring
+  DataProcessor.java:20 col[0-4294967295] [method] com.example.jni.DataProcessor.formatResult(String,int):String --parameter_to--> [parameter] com.example.jni.DataProcessor.formatResult(String,int):String#1:int
+  DataProcessor.java:20 col[0-4294967295] [method] com.example.jni.DataProcessor.formatResult(String,int):String --calls--> [unknown] processString(?)
+  DataProcessor.java:20 col[0-4294967295] [method] com.example.jni.DataProcessor.formatResult(String,int):String --parameter_to--> [parameter] com.example.jni.DataProcessor.formatResult(String,int):String#0:String
+  nativecalc.c:18 col[4-16] [instruction] Java_com_example_jni_NativeCalculator_processString(JNIEnv *,jobject,jstring):jstring__i8_call --calls--> [unknown] free(void *):void
+  NativeCalculator.java:11 col[0-4294967295] [method] com.example.jni.NativeCalculator.main(String[]):void --parameter_to--> [parameter] com.example.jni.NativeCalculator.main(String[]):void#0:String[]
+  NativeCalculator.java:11 col[0-4294967295] [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [unknown] println(?)
+  NativeCalculator.java:11 col[0-4294967295] [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [method] com.example.jni.NativeCalculator.add(int,int):int
+  NativeCalculator.java:11 col[0-4294967295] [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [method] com.example.jni.NativeCalculator.multiply(int,int):int
+  NativeCalculator.java:11 col[0-4294967295] [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [method] com.example.jni.NativeCalculator.computeFactorial(int):double
+  NativeCalculator.java:11 col[0-4294967295] [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [method] com.example.jni.NativeCalculator.processString(String):String
+  NativeCalculator.java:24 col[8-63] [instruction] com.example.jni.NativeCalculator.main(String[]):void__i12_call --calls--> [unknown] println
+  NativeCalculator.java:20 col[24-50] [instruction] com.example.jni.NativeCalculator.main(String[]):void__i7_call --calls--> [method] com.example.jni.NativeCalculator.processString(String):String
+  DataProcessor.java:21 col[15-60] [instruction] com.example.jni.DataProcessor.formatResult(String,int):String__i0_call --calls--> [unknown] processString
+  DataProcessor.java:11 col[18-39] [instruction] com.example.jni.DataProcessor.processData(int[]):int__i3_call --calls--> [unknown] add
+  NativeCalculator.java:9 col[0-4294967295] [method] com.example.jni.NativeCalculator.computeFactorial(int):double --parameter_to--> [parameter] com.example.jni.NativeCalculator.computeFactorial(int):double#0:int
+  NativeCalculator.java:9 col[0-4294967295] [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [method] com.example.jni.NativeCalculator.computeFactorial(int):double
+  NativeCalculator.java:9 col[0-4294967295] [instruction] com.example.jni.NativeCalculator.main(String[]):void__i10_call --calls--> [method] com.example.jni.NativeCalculator.computeFactorial(int):double
+  NativeCalculator.java:9 col[0-4294967295] [method] com.example.jni.NativeCalculator.computeFactorial(int):double --jni_bridge--> [function] Java_com_example_jni_NativeCalculator_computeFactorial(JNIEnv *,jobject,jint):jdouble

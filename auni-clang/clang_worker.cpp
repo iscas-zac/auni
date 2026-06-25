@@ -11,6 +11,17 @@
 
 #include "clang-c/Index.h"
 
+#include "generated/aunic.grpc.pb.h"
+#include <grpcpp/grpcpp.h>
+
+// Workaround: conda-forge libgrpc references absl::Mutex::Dtor() as an external
+// symbol, but libabseil declares it inline. Provide the missing definition.
+namespace absl {
+ABSL_NAMESPACE_BEGIN
+void Mutex::Dtor() {}
+ABSL_NAMESPACE_END
+}
+
 #define AUNI_CLANG_WORKER_VERSION "0.3.0"
 
 struct Location {
@@ -1022,6 +1033,200 @@ static CXChildVisitResult visitTopLevel(CXCursor cursor, CXCursor parent, CXClie
     return CXChildVisit_Continue;
 }
 
+// Send graph fragments via gRPC to the orchestrator
+static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string& sourceFile) {
+    std::string target = "127.0.0.1:" + std::to_string(grpcPort);
+    auto channel = grpc::CreateChannel(target, grpc::InsecureChannelCredentials());
+    auto stub = aunic::AnalysisOrchestrator::NewStub(channel);
+
+    // Build the fragment data from the parse state
+    aunic::GraphFragment fragment;
+    fragment.set_trace_id("clang-" + sourceFile);
+
+    for (const auto& func : state.functions) {
+        // Function/method node
+        auto* node = fragment.add_nodes();
+        node->set_id(func.signature);
+        node->set_node_type(func.is_method ? "method" : "function");
+        (*node->mutable_attributes())["name"] = func.name;
+        (*node->mutable_attributes())["return_type"] = func.return_type;
+        if (func.is_method) {
+            (*node->mutable_attributes())["class"] = func.class_name;
+        }
+        (*node->mutable_attributes())["source"] = func.source_file;
+
+        // Parameter nodes
+        for (size_t pi = 0; pi < func.parameters.size(); ++pi) {
+            auto* pNode = fragment.add_nodes();
+            pNode->set_id(func.signature + "#" + std::to_string(pi) + ":" + func.parameters[pi].second);
+            pNode->set_node_type("parameter");
+            (*pNode->mutable_attributes())["name"] = func.parameters[pi].first;
+        }
+
+        // CFG entry node
+        std::string cfgEntryId = func.signature + "__cfg_entry";
+        auto* cfgNode = fragment.add_nodes();
+        cfgNode->set_id(cfgEntryId);
+        cfgNode->set_node_type("cfg_entry");
+        (*cfgNode->mutable_attributes())["function"] = func.signature;
+        (*cfgNode->mutable_attributes())["entry_bb"] = func.entry_bb;
+
+        // Basic block and instruction nodes
+        for (const auto& bb : func.blocks) {
+            auto* bbNode = fragment.add_nodes();
+            bbNode->set_id(bb.id);
+            bbNode->set_node_type("basic_block");
+            (*bbNode->mutable_attributes())["label"] = bb.label;
+            (*bbNode->mutable_attributes())["function"] = func.signature;
+
+            for (const auto& instr : bb.instructions) {
+                auto* instrNode = fragment.add_nodes();
+                instrNode->set_id(instr.id);
+                instrNode->set_node_type("instruction");
+                (*instrNode->mutable_attributes())["kind"] = instr.kind;
+                (*instrNode->mutable_attributes())["text"] = instr.text;
+                if (instr.has_location) {
+                    (*instrNode->mutable_attributes())["start_line"] = std::to_string(instr.start.line);
+                    (*instrNode->mutable_attributes())["start_column"] = std::to_string(instr.start.column);
+                    (*instrNode->mutable_attributes())["start_offset"] = std::to_string(instr.start.offset);
+                    (*instrNode->mutable_attributes())["end_line"] = std::to_string(instr.end.line);
+                    (*instrNode->mutable_attributes())["end_column"] = std::to_string(instr.end.column);
+                    (*instrNode->mutable_attributes())["end_offset"] = std::to_string(instr.end.offset);
+                }
+            }
+        }
+    }
+
+    // Edges
+    for (const auto& func : state.functions) {
+        std::string cfgEntryId = func.signature + "__cfg_entry";
+
+        // function -> cfg_entry (contains)
+        auto* e = fragment.add_edges();
+        e->set_from(func.signature);
+        e->set_to(cfgEntryId);
+        e->set_relation("contains");
+        e->set_confidence("accurate");
+
+        // function -> parameter (parameter_to)
+        for (size_t pi = 0; pi < func.parameters.size(); ++pi) {
+            auto* pe = fragment.add_edges();
+            pe->set_from(func.signature);
+            pe->set_to(func.signature + "#" + std::to_string(pi) + ":" + func.parameters[pi].second);
+            pe->set_relation("parameter_to");
+            pe->set_confidence("accurate");
+        }
+
+        // CFG edges
+        for (const auto& bb : func.blocks) {
+            // cfg_entry -> bb (contains)
+            auto* cbe = fragment.add_edges();
+            cbe->set_from(cfgEntryId);
+            cbe->set_to(bb.id);
+            cbe->set_relation("contains");
+            cbe->set_confidence("accurate");
+
+            for (const auto& instr : bb.instructions) {
+                // bb -> instruction (contains)
+                auto* ie = fragment.add_edges();
+                ie->set_from(bb.id);
+                ie->set_to(instr.id);
+                ie->set_relation("contains");
+                ie->set_confidence("accurate");
+
+                if (instr.kind == "call") {
+                    auto* ce = fragment.add_edges();
+                    ce->set_from(instr.id);
+                    ce->set_to(instr.text);
+                    ce->set_relation("calls");
+                    ce->set_confidence("may");
+                }
+            }
+
+            if (bb.terminator_type == "jump") {
+                auto* je = fragment.add_edges();
+                je->set_from(bb.id);
+                je->set_to(bb.terminator_jump_target);
+                je->set_relation("control_flow");
+                je->set_confidence("accurate");
+                (*je->mutable_attributes())["branch"] = "unconditional";
+            } else if (bb.terminator_type == "branch") {
+                auto* te = fragment.add_edges();
+                te->set_from(bb.id);
+                te->set_to(bb.terminator_true_bb);
+                te->set_relation("control_flow");
+                te->set_confidence("accurate");
+                (*te->mutable_attributes())["branch"] = "true";
+                (*te->mutable_attributes())["condition"] = bb.terminator_condition;
+
+                auto* fe = fragment.add_edges();
+                fe->set_from(bb.id);
+                fe->set_to(bb.terminator_false_bb);
+                fe->set_relation("control_flow");
+                fe->set_confidence("accurate");
+                (*fe->mutable_attributes())["branch"] = "false";
+                (*fe->mutable_attributes())["condition"] = bb.terminator_condition;
+            }
+        }
+
+        // Method-level calls
+        for (const auto& call : func.calls) {
+            auto* ce = fragment.add_edges();
+            ce->set_from(func.signature);
+            ce->set_to(call);
+            ce->set_relation("calls");
+            ce->set_confidence("may");
+        }
+    }
+
+    // Use bidirectional streaming to connect, send fragment, and complete
+    grpc::ClientContext context;
+    // Set a deadline so we don't block indefinitely waiting for server responses.
+    // The server processes our messages asynchronously, so we just need to
+    // ensure they're sent and then exit promptly.
+    auto deadline = std::chrono::system_clock::now() + std::chrono::seconds(2);
+    context.set_deadline(deadline);
+
+    auto stream = stub->ConnectWorker(&context);
+
+    // Send WorkerReady
+    aunic::WorkerMessage readyMsg;
+    readyMsg.set_worker_id("clang-worker-" + std::to_string(getpid()));
+    auto* ready = readyMsg.mutable_ready();
+    ready->set_engine_version(AUNI_CLANG_WORKER_VERSION);
+    ready->set_max_concurrrent_tasks(1);
+    stream->Write(readyMsg);
+
+    // Send GraphFragment
+    aunic::WorkerMessage fragMsg;
+    fragMsg.set_worker_id("clang-worker-" + std::to_string(getpid()));
+    fragMsg.mutable_fragment()->CopyFrom(fragment);
+    stream->Write(fragMsg);
+
+    // Send TaskCompleted
+    aunic::WorkerMessage completedMsg;
+    completedMsg.set_worker_id("clang-worker-" + std::to_string(getpid()));
+    auto* completed = completedMsg.mutable_completed();
+    completed->set_trace_id(fragment.trace_id());
+    completed->set_success(true);
+    completed->set_simple_text("parsed " + sourceFile);
+    stream->Write(completedMsg);
+
+    stream->WritesDone();
+
+    // Drain any server messages until the stream closes or deadline expires
+    aunic::OrchestrationMessage response;
+    while (stream->Read(&response)) {}
+
+    auto status = stream->Finish();
+    if (!status.ok() && status.error_code() != grpc::StatusCode::DEADLINE_EXCEEDED) {
+        fprintf(stderr, "gRPC error: %s\n", status.error_message().c_str());
+        return false;
+    }
+
+    return true;
+}
+
 static void outputJson(const ParseState& state, const std::string& outputFile) {
     std::ostringstream ss;
     ss << "{";
@@ -1196,10 +1401,11 @@ int main(int argc, const char** argv) {
     if (argc < 2) {
         fprintf(stderr, "Usage: auni-clang-worker [options] <source_file>\n");
         fprintf(stderr, "Options:\n");
-        fprintf(stderr, "  --version    Print version info as JSON and exit\n");
-        fprintf(stderr, "  -o <file>    Output JSON file (default: stdout)\n");
-        fprintf(stderr, "  -I <dir>     Add include directory\n");
-        fprintf(stderr, "  -D <macro>   Add preprocessor define\n");
+        fprintf(stderr, "  --version          Print version info as JSON and exit\n");
+        fprintf(stderr, "  -o <file>          Output JSON file (default: stdout)\n");
+        fprintf(stderr, "  -I <dir>           Add include directory\n");
+        fprintf(stderr, "  -D <macro>         Add preprocessor define\n");
+        fprintf(stderr, "  --grpc-port=<port> Send results via gRPC instead of stdout\n");
         return 1;
     }
 
@@ -1216,6 +1422,7 @@ int main(int argc, const char** argv) {
     std::vector<std::string> includeDirs;
     std::vector<std::string> defines;
     std::string sourceFile;
+    int grpcPort = 0;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -1225,6 +1432,8 @@ int main(int argc, const char** argv) {
             includeDirs.push_back(argv[++i]);
         } else if (arg == "-D" && i + 1 < argc) {
             defines.push_back(argv[++i]);
+        } else if (arg.rfind("--grpc-port=", 0) == 0) {
+            grpcPort = std::stoi(arg.substr(std::string("--grpc-port=").length()));
         } else if (arg[0] != '-') {
             sourceFile = arg;
         }
@@ -1283,7 +1492,15 @@ int main(int argc, const char** argv) {
     CXCursor rootCursor = clang_getTranslationUnitCursor(tu);
     clang_visitChildren(rootCursor, visitTopLevel, &state);
 
-    outputJson(state, outputFile);
+    if (grpcPort > 0) {
+        if (!sendViaGrpc(state, grpcPort, sourceFile)) {
+            clang_disposeTranslationUnit(tu);
+            clang_disposeIndex(index);
+            return 1;
+        }
+    } else {
+        outputJson(state, outputFile);
+    }
 
     clang_disposeTranslationUnit(tu);
     clang_disposeIndex(index);

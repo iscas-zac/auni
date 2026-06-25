@@ -338,6 +338,8 @@ pub trait Executor: Send + Sync {
     fn set_inputs(&mut self, inputs: Vec<DataDescriptor>);
 
     fn set_outputs(&mut self, outputs: Vec<DataDescriptor>);
+
+    fn set_grpc_port(&mut self, _port: u16) {}
 }
 
 pub struct ExecutorRegistry {
@@ -374,6 +376,12 @@ impl ExecutorRegistry {
 
     pub fn remove(&mut self, name: &str) -> Option<Box<dyn Executor>> {
         self.executors.remove(name)
+    }
+
+    pub fn set_grpc_port_all(&mut self, port: u16) {
+        for executor in self.executors.values_mut() {
+            executor.set_grpc_port(port);
+        }
     }
 }
 

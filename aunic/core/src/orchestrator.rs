@@ -7,6 +7,10 @@ use tokio::sync::{mpsc, oneshot, broadcast};
 use crate::worker_manager::WorkerManager;
 use crate::pb::OrchestrationMessage;
 use crate::graph::{Graph, NodeId, Edge, Relation, Confidence, Provenance, NodeType, RichPath};
+use crate::executor::{
+    ExecutorRegistry, ExecutionDag, ExecutorOutput, ExecutorTaskConfig,
+    TaskContext, EnvironmentConfig,
+};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum TaskResult {
@@ -591,69 +595,11 @@ impl Orchestrator {
     pub async fn run(mut self) {
         log::info!(target: "aunic::orchestrator", "[ORCHESTRATOR] Starting event loop");
         while let Some(event) = self.event_rx.recv().await {
-            match event {
-                OrchestrationEvent::WorkerConnected { worker_id, channel } => {
-                    log::info!(target: "aunic::orchestrator", "[WORKER] {} connected", worker_id);
-                    self.worker_channels.insert(worker_id.clone(), channel);
-                    self.process_pending_tasks(&worker_id).await;
-                    let _ = self.outbound_tx.send(OutboundEvent::WorkerConnected {
-                        worker_id: worker_id.clone(),
-                    });
-                }
-                OrchestrationEvent::WorkerReady { worker_id } => {
-                    let _ = self.outbound_tx.send(OutboundEvent::WorkerReady {
-                        worker_id: worker_id.clone(),
-                    });
-                }
-                OrchestrationEvent::TaskCompleted { worker_id, trace_id, result } => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] completed by worker {} with result: {:?}", trace_id, worker_id, result);
-                    self.handle_task_completed(trace_id.clone(), result.clone()).await;
-                    let _ = self.outbound_tx.send(OutboundEvent::TaskCompleted {
-                        worker_id,
-                        trace_id,
-                        result,
-                    });
-                }
-                OrchestrationEvent::TaskYield { worker_id, trace_id, yield_reason } => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] yielded by worker {} (reason: {})", trace_id, worker_id, yield_reason);
-                    self.handle_task_yield(trace_id, yield_reason).await;
-                }
-                OrchestrationEvent::GraphFragmentReceived { worker_id, trace_id, nodes, edges } => {
-                    let (n, e) = self.blackboard.merge_fragment(&trace_id, nodes, edges);
-                    log::info!(target: "aunic::orchestrator", "[GRAPH] Fragment from worker {} trace {}: +{} nodes, +{} edges", worker_id, trace_id, n, e);
-                    let (total_nodes, total_edges) = self.blackboard.graph_stats();
-                    let _ = self.outbound_tx.send(OutboundEvent::GraphFragmentReceived {
-                        worker_id,
-                        trace_id,
-                        node_count: n,
-                        edge_count: e,
-                    });
-                    let _ = self.outbound_tx.send(OutboundEvent::GraphUpdated {
-                        node_count: total_nodes,
-                        edge_count: total_edges,
-                    });
-                }
-                OrchestrationEvent::SubmitTask { worker_id, trace_id, interaction_type, parameters, reply_to } => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] submitting to worker {} (interaction: {}, params: {:?})", trace_id, worker_id, interaction_type, parameters);
-                    self.handle_submit_task(&worker_id, &trace_id, &interaction_type, &parameters, reply_to).await;
-                    let _ = self.outbound_tx.send(OutboundEvent::TaskStarted {
-                        worker_id,
-                        trace_id,
-                        interaction_type,
-                    });
-                }
-                OrchestrationEvent::ResumeTask { worker_id, trace_id, target_function } => {
-                    log::info!(target: "aunic::orchestrator", "[TASK:{}] resuming on worker {} -> {}", trace_id, worker_id, target_function);
-                    self.handle_resume_task(&worker_id, &trace_id, &target_function).await;
-                }
-                OrchestrationEvent::GraphQuery { query_type, reply_to } => {
-                    self.handle_graph_query(query_type, reply_to).await;
-                }
-                OrchestrationEvent::Shutdown => {
-                    log::info!(target: "aunic::orchestrator", "[ORCHESTRATOR] Shutdown requested");
-                    break;
-                }
+            if matches!(event, OrchestrationEvent::Shutdown) {
+                log::info!(target: "aunic::orchestrator", "[ORCHESTRATOR] Shutdown requested");
+                break;
             }
+            self.handle_event(event).await;
         }
     }
 
@@ -980,5 +926,177 @@ impl Orchestrator {
         };
 
         let _ = reply_to.send(result);
+    }
+
+    /// Run DAG-based executor scheduling within the Orchestrator event loop.
+    ///
+    /// Unlike the standalone `run_dag`, this method integrates with the gRPC event loop:
+    /// - Executors in gRPC mode launch external tools that connect back via gRPC
+    /// - GraphFragment events from gRPC workers are merged into the shared blackboard
+    /// - The event loop continues processing while executors run
+    ///
+    /// This solves the fundamental conflict between `run_dag` and `Orchestrator`:
+    /// both share the same `GlobalBlackboard`, and gRPC fragments flow through
+    /// the Orchestrator's event channel into that shared blackboard.
+    pub async fn run_dag_with_orchestrator(
+        mut self,
+        registry: &mut ExecutorRegistry,
+        task_configs: HashMap<String, Vec<ExecutorTaskConfig>>,
+    ) -> Result<(Self, Vec<ExecutorOutput>), String> {
+        let _timer = crate::perf::ScopeTimer::new("run_dag_with_orchestrator");
+        let dag = ExecutionDag::build(registry)?;
+
+        let mut all_outputs = Vec::new();
+        let mut provenance_map: HashMap<String, Provenance> = HashMap::new();
+
+        for level in dag.execution_order() {
+            for executor_name in level {
+                let executor = registry.get_mut(executor_name)
+                    .ok_or_else(|| format!("Executor '{}' not found in registry", executor_name))?;
+
+                let dep_names = dag.dependencies_of(executor_name);
+                let dependency_provenances: Vec<Provenance> = dep_names
+                    .iter()
+                    .filter_map(|n| provenance_map.get(n).cloned())
+                    .collect();
+
+                let incremental = executor.descriptor().incremental;
+                let executor_env = executor.descriptor().environment.clone();
+
+                let tasks = task_configs.get(executor_name)
+                    .cloned()
+                    .unwrap_or_default();
+
+                if tasks.is_empty() {
+                    let resolved = executor_env.overlay(&EnvironmentConfig::default()).resolve();
+                    let task_id = format!("{}-default", executor_name);
+                    let task_config = ExecutorTaskConfig {
+                        name: task_id.clone(),
+                        source: String::new(),
+                        language: String::new(),
+                        params: HashMap::new(),
+                        environment: EnvironmentConfig::default(),
+                    };
+                    let context = TaskContext {
+                        task_id: task_id.clone(),
+                        blackboard: self.blackboard.clone(),
+                        task_config,
+                        dependency_provenances: dependency_provenances.clone(),
+                        incremental,
+                        resolved_environment: resolved,
+                    };
+
+                    let output = executor.execute(context)?;
+
+                    // Process any pending gRPC events before moving to next executor
+                    self.drain_events().await;
+
+                    if let Some(ref prov) = output.provenance {
+                        provenance_map.insert(executor_name.clone(), prov.clone());
+                    }
+                    all_outputs.push(output);
+                } else {
+                    for task_config in tasks {
+                        let resolved = executor_env.overlay(&task_config.environment).resolve();
+                        let task_id = format!("{}-{}", executor_name, task_config.name);
+                        let context = TaskContext {
+                            task_id: task_id.clone(),
+                            blackboard: self.blackboard.clone(),
+                            task_config: task_config.clone(),
+                            dependency_provenances: dependency_provenances.clone(),
+                            incremental,
+                            resolved_environment: resolved,
+                        };
+
+                        let output = executor.execute(context)?;
+
+                        // Process any pending gRPC events after each task
+                        self.drain_events().await;
+
+                        if let Some(ref prov) = output.provenance {
+                            provenance_map.insert(executor_name.clone(), prov.clone());
+                        }
+                        all_outputs.push(output);
+                    }
+                }
+            }
+        }
+
+        Ok((self, all_outputs))
+    }
+
+    /// Drain all pending events from the gRPC channel without blocking.
+    /// This ensures that GraphFragment messages from gRPC workers are merged
+    /// into the blackboard before we proceed to the next executor.
+    async fn drain_events(&mut self) {
+        while let Ok(event) = self.event_rx.try_recv() {
+            self.handle_event(event).await;
+        }
+    }
+
+    /// Handle a single orchestration event.
+    async fn handle_event(&mut self, event: OrchestrationEvent) {
+        match event {
+            OrchestrationEvent::WorkerConnected { worker_id, channel } => {
+                log::info!(target: "aunic::orchestrator", "[WORKER] {} connected", worker_id);
+                self.worker_channels.insert(worker_id.clone(), channel);
+                self.process_pending_tasks(&worker_id).await;
+                let _ = self.outbound_tx.send(OutboundEvent::WorkerConnected {
+                    worker_id: worker_id.clone(),
+                });
+            }
+            OrchestrationEvent::WorkerReady { worker_id } => {
+                let _ = self.outbound_tx.send(OutboundEvent::WorkerReady {
+                    worker_id: worker_id.clone(),
+                });
+            }
+            OrchestrationEvent::TaskCompleted { worker_id, trace_id, result } => {
+                log::info!(target: "aunic::orchestrator", "[TASK:{}] completed by worker {} with result: {:?}", trace_id, worker_id, result);
+                self.handle_task_completed(trace_id.clone(), result.clone()).await;
+                let _ = self.outbound_tx.send(OutboundEvent::TaskCompleted {
+                    worker_id,
+                    trace_id,
+                    result,
+                });
+            }
+            OrchestrationEvent::TaskYield { worker_id, trace_id, yield_reason } => {
+                log::info!(target: "aunic::orchestrator", "[TASK:{}] yielded by worker {} (reason: {})", trace_id, worker_id, yield_reason);
+                self.handle_task_yield(trace_id, yield_reason).await;
+            }
+            OrchestrationEvent::GraphFragmentReceived { worker_id, trace_id, nodes, edges } => {
+                let (n, e) = self.blackboard.merge_fragment(&trace_id, nodes, edges);
+                log::info!(target: "aunic::orchestrator", "[GRAPH] Fragment from worker {} trace {}: +{} nodes, +{} edges", worker_id, trace_id, n, e);
+                let (total_nodes, total_edges) = self.blackboard.graph_stats();
+                let _ = self.outbound_tx.send(OutboundEvent::GraphFragmentReceived {
+                    worker_id,
+                    trace_id,
+                    node_count: n,
+                    edge_count: e,
+                });
+                let _ = self.outbound_tx.send(OutboundEvent::GraphUpdated {
+                    node_count: total_nodes,
+                    edge_count: total_edges,
+                });
+            }
+            OrchestrationEvent::SubmitTask { worker_id, trace_id, interaction_type, parameters, reply_to } => {
+                log::info!(target: "aunic::orchestrator", "[TASK:{}] submitting to worker {} (interaction: {}, params: {:?})", trace_id, worker_id, interaction_type, parameters);
+                self.handle_submit_task(&worker_id, &trace_id, &interaction_type, &parameters, reply_to).await;
+                let _ = self.outbound_tx.send(OutboundEvent::TaskStarted {
+                    worker_id,
+                    trace_id,
+                    interaction_type,
+                });
+            }
+            OrchestrationEvent::ResumeTask { worker_id, trace_id, target_function } => {
+                log::info!(target: "aunic::orchestrator", "[TASK:{}] resuming on worker {} -> {}", trace_id, worker_id, target_function);
+                self.handle_resume_task(&worker_id, &trace_id, &target_function).await;
+            }
+            OrchestrationEvent::GraphQuery { query_type, reply_to } => {
+                self.handle_graph_query(query_type, reply_to).await;
+            }
+            OrchestrationEvent::Shutdown => {
+                log::info!(target: "aunic::orchestrator", "[ORCHESTRATOR] Shutdown requested");
+            }
+        }
     }
 }

@@ -165,12 +165,16 @@ pub fn load_executors_from_toml(path: &std::path::Path) -> Result<(ExecutorRegis
                         _ => external_tool_executor::OutputFormat::Raw,
                     })
                     .unwrap_or(external_tool_executor::OutputFormat::Raw);
+                let grpc_mode = exec_config.other.get("grpc_mode")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 Box::new(
                     ExternalToolExecutor::new(&exec_config.name, &exec_config.version)
                         .with_executable(&executable)
                         .with_args(args)
                         .with_environment(env_config.clone())
-                        .with_output_format(output_format),
+                        .with_output_format(output_format)
+                        .with_grpc_mode(grpc_mode),
                 )
             }
             _ => return Err(format!("Unknown executor type: '{}'", exec_config.executor_type)),

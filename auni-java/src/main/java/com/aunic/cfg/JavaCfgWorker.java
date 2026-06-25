@@ -6,9 +6,20 @@ import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.stmt.*;
 import com.github.javaparser.ast.expr.*;
-import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.AnnotationDeclaration;
 import com.github.javaparser.ast.body.AnnotationMemberDeclaration;
+
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+import io.grpc.stub.StreamObserver;
+
+import com.aunic.WorkerMessage;
+import com.aunic.OrchestrationMessage;
+import com.aunic.WorkerReady;
+import com.aunic.TaskCompleted;
+import com.aunic.GraphFragment;
+import com.aunic.Edge;
+import com.aunic.AnalysisOrchestratorGrpc;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -16,6 +27,7 @@ import java.io.FileWriter;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
 import java.util.stream.Collectors;
 
 public class JavaCfgWorker {
@@ -138,7 +150,7 @@ public class JavaCfgWorker {
             currentBB.terminatorType = "unreachable";
         }
 
-        void addInstruction(String kind, String text, Node node) {
+        void addInstruction(String kind, String text, com.github.javaparser.ast.Node node) {
             InstructionInfo instr = new InstructionInfo();
             instr.id = nextInstrId(kind);
             instr.kind = kind;
@@ -173,8 +185,9 @@ public class JavaCfgWorker {
         if (args.length < 1) {
             System.err.println("Usage: java-cfg-worker [options] <source_file>");
             System.err.println("Options:");
-            System.err.println("  --version    Print version info as JSON and exit");
-            System.err.println("  -o <file>    Output JSON file (default: stdout)");
+            System.err.println("  --version              Print version info as JSON and exit");
+            System.err.println("  -o <file>              Output JSON file (default: stdout)");
+            System.err.println("  --grpc-port=<port>     Send results via gRPC instead of stdout");
             return;
         }
 
@@ -185,10 +198,13 @@ public class JavaCfgWorker {
 
         String outputFile = "";
         String sourceFile = "";
+        int grpcPort = 0;
 
         for (int i = 0; i < args.length; i++) {
             if ("-o".equals(args[i]) && i + 1 < args.length) {
                 outputFile = args[++i];
+            } else if (args[i].startsWith("--grpc-port=")) {
+                grpcPort = Integer.parseInt(args[i].substring("--grpc-port=".length()));
             } else if (!args[i].startsWith("-")) {
                 sourceFile = args[i];
             }
@@ -206,6 +222,31 @@ public class JavaCfgWorker {
         CompilationUnit cu = parser.parse(sourceContent).getResult()
                 .orElseThrow(() -> new RuntimeException("Failed to parse " + finalSourceFile));
 
+        List<FunctionCfgInfo> functions = parseCompilationUnit(cu, finalSourceFile);
+
+        if (grpcPort > 0) {
+            try {
+                sendViaGrpc(functions, grpcPort, finalSourceFile);
+            } catch (Exception e) {
+                System.err.println("gRPC failed: " + e.getClass().getName() + ": " + e.getMessage());
+                // Fall back to stdout
+                String json = outputJson(functions);
+                System.out.println(json);
+            }
+        } else {
+            String json = outputJson(functions);
+            if (outputFile.isEmpty()) {
+                System.out.println(json);
+            } else {
+                try (FileWriter fw = new FileWriter(outputFile)) {
+                    fw.write(json);
+                    fw.write("\n");
+                }
+            }
+        }
+    }
+
+    private static List<FunctionCfgInfo> parseCompilationUnit(CompilationUnit cu, String sourceFile) {
         List<FunctionCfgInfo> functions = new ArrayList<>();
 
         cu.findAll(ClassOrInterfaceDeclaration.class).forEach(cls -> {
@@ -231,7 +272,7 @@ public class JavaCfgWorker {
                 info.name = method.getNameAsString();
                 info.isMethod = true;
                 info.className = className;
-                info.sourceFile = finalSourceFile;
+                info.sourceFile = sourceFile;
                 info.returnType = method.getType().asString();
                 info.isNative = method.isNative();
                 info.localMethodSigs = new java.util.LinkedHashMap<>(localMethodSigs);
@@ -263,16 +304,212 @@ public class JavaCfgWorker {
             });
         });
 
-        String json = outputJson(functions);
+        return functions;
+    }
 
-        if (outputFile.isEmpty()) {
-            System.out.println(json);
-        } else {
-            try (FileWriter fw = new FileWriter(outputFile)) {
-                fw.write(json);
-                fw.write("\n");
+    private static void sendViaGrpc(List<FunctionCfgInfo> functions, int grpcPort, String sourceFile) throws Exception {
+        // In DAG mode, the worker connects, sends fragments immediately, and exits.
+        // This is simpler than the full AunicWorker flow which waits for StartTask.
+        String target = "127.0.0.1:" + grpcPort;
+        ManagedChannel channel = ManagedChannelBuilder.forTarget(target)
+                .usePlaintext()
+                .build();
+
+        AnalysisOrchestratorGrpc.AnalysisOrchestratorStub stub = AnalysisOrchestratorGrpc.newStub(channel);
+
+        CountDownLatch finishLatch = new CountDownLatch(1);
+
+        StreamObserver<OrchestrationMessage> responseObserver = new StreamObserver<OrchestrationMessage>() {
+            @Override
+            public void onNext(OrchestrationMessage message) {
+            }
+
+            @Override
+            public void onError(Throwable t) {
+                finishLatch.countDown();
+            }
+
+            @Override
+            public void onCompleted() {
+                finishLatch.countDown();
+            }
+        };
+
+        StreamObserver<WorkerMessage> requestObserver = stub.connectWorker(responseObserver);
+
+        // Send WorkerReady
+        WorkerMessage readyMsg = WorkerMessage.newBuilder()
+                .setWorkerId("java-cfg-worker")
+                .setReady(WorkerReady.newBuilder()
+                        .setEngineVersion("javaparser-0.1.0")
+                        .setMaxConcurrrentTasks(1)
+                        .build())
+                .build();
+        requestObserver.onNext(readyMsg);
+
+        // Build and send GraphFragment
+        String traceId = "java-" + sourceFile;
+        List<com.aunic.Node> nodes = new ArrayList<>();
+        List<Edge> edges = new ArrayList<>();
+
+        for (FunctionCfgInfo func : functions) {
+            // Function/method node
+            com.aunic.Node.Builder funcNode = com.aunic.Node.newBuilder()
+                    .setId(func.signature)
+                    .setNodeType("method")
+                    .putAttributes("name", func.name)
+                    .putAttributes("return_type", func.returnType)
+                    .putAttributes("source", func.sourceFile);
+            if (func.className != null && !func.className.isEmpty()) {
+                funcNode.putAttributes("class", func.className);
+            }
+            if (func.startLine >= 0) {
+                funcNode.putAttributes("start_line", String.valueOf(func.startLine));
+            }
+            if (func.isNative) {
+                funcNode.putAttributes("is_native", "true");
+            }
+            nodes.add(funcNode.build());
+
+            // Parameter nodes
+            for (int pi = 0; pi < func.parameters.size(); pi++) {
+                nodes.add(com.aunic.Node.newBuilder()
+                        .setId(func.signature + "#" + pi + ":" + func.parameters.get(pi)[1])
+                        .setNodeType("parameter")
+                        .putAttributes("name", func.parameters.get(pi)[0])
+                        .build());
+            }
+
+            // CFG entry node
+            String cfgEntryId = func.signature + "__cfg_entry";
+            nodes.add(com.aunic.Node.newBuilder()
+                    .setId(cfgEntryId)
+                    .setNodeType("cfg_entry")
+                    .putAttributes("function", func.signature)
+                    .putAttributes("entry_bb", func.entryBB != null ? func.entryBB : "")
+                    .build());
+
+            // Basic block and instruction nodes
+            for (BasicBlockInfo bb : func.blocks) {
+                nodes.add(com.aunic.Node.newBuilder()
+                        .setId(bb.id)
+                        .setNodeType("basic_block")
+                        .putAttributes("label", bb.label != null ? bb.label : "")
+                        .putAttributes("function", func.signature)
+                        .build());
+
+                for (InstructionInfo instr : bb.instructions) {
+                    com.aunic.Node.Builder instrNode = com.aunic.Node.newBuilder()
+                            .setId(instr.id)
+                            .setNodeType("instruction")
+                            .putAttributes("kind", instr.kind != null ? instr.kind : "")
+                            .putAttributes("text", instr.text != null ? instr.text : "");
+                    if (instr.hasLocation) {
+                        instrNode.putAttributes("start_line", String.valueOf(instr.start.line));
+                        instrNode.putAttributes("start_column", String.valueOf(instr.start.column));
+                        instrNode.putAttributes("end_line", String.valueOf(instr.end.line));
+                        instrNode.putAttributes("end_column", String.valueOf(instr.end.column));
+                    }
+                    nodes.add(instrNode.build());
+                }
             }
         }
+
+        // Edges
+        for (FunctionCfgInfo func : functions) {
+            String cfgEntryId = func.signature + "__cfg_entry";
+
+            edges.add(Edge.newBuilder()
+                    .setFrom(func.signature).setTo(cfgEntryId)
+                    .setRelation("contains").setConfidence("accurate")
+                    .build());
+
+            for (int pi = 0; pi < func.parameters.size(); pi++) {
+                edges.add(Edge.newBuilder()
+                        .setFrom(func.signature)
+                        .setTo(func.signature + "#" + pi + ":" + func.parameters.get(pi)[1])
+                        .setRelation("parameter_to").setConfidence("accurate")
+                        .build());
+            }
+
+            for (BasicBlockInfo bb : func.blocks) {
+                edges.add(Edge.newBuilder()
+                        .setFrom(cfgEntryId).setTo(bb.id)
+                        .setRelation("contains").setConfidence("accurate")
+                        .build());
+
+                for (InstructionInfo instr : bb.instructions) {
+                    edges.add(Edge.newBuilder()
+                            .setFrom(bb.id).setTo(instr.id)
+                            .setRelation("contains").setConfidence("accurate")
+                            .build());
+
+                    if ("call".equals(instr.kind)) {
+                        edges.add(Edge.newBuilder()
+                                .setFrom(instr.id).setTo(instr.text)
+                                .setRelation("calls").setConfidence("may")
+                                .build());
+                    }
+                }
+
+                if ("jump".equals(bb.terminatorType)) {
+                    edges.add(Edge.newBuilder()
+                            .setFrom(bb.id).setTo(bb.terminatorJumpTarget)
+                            .setRelation("control_flow").setConfidence("accurate")
+                            .putAttributes("branch", "unconditional")
+                            .build());
+                } else if ("branch".equals(bb.terminatorType)) {
+                    edges.add(Edge.newBuilder()
+                            .setFrom(bb.id).setTo(bb.terminatorTrueBB)
+                            .setRelation("control_flow").setConfidence("accurate")
+                            .putAttributes("branch", "true")
+                            .putAttributes("condition", bb.terminatorCondition != null ? bb.terminatorCondition : "")
+                            .build());
+                    edges.add(Edge.newBuilder()
+                            .setFrom(bb.id).setTo(bb.terminatorFalseBB)
+                            .setRelation("control_flow").setConfidence("accurate")
+                            .putAttributes("branch", "false")
+                            .putAttributes("condition", bb.terminatorCondition != null ? bb.terminatorCondition : "")
+                            .build());
+                }
+            }
+
+            for (String call : func.calls) {
+                edges.add(Edge.newBuilder()
+                        .setFrom(func.signature).setTo(call)
+                        .setRelation("calls").setConfidence("may")
+                        .build());
+            }
+        }
+
+        // Send the graph fragment
+        WorkerMessage fragmentMsg = WorkerMessage.newBuilder()
+                .setWorkerId("java-cfg-worker")
+                .setFragment(GraphFragment.newBuilder()
+                        .setTraceId(traceId)
+                        .addAllNodes(nodes)
+                        .addAllEdges(edges)
+                        .build())
+                .build();
+        requestObserver.onNext(fragmentMsg);
+
+        // Send TaskCompleted
+        WorkerMessage completedMsg = WorkerMessage.newBuilder()
+                .setWorkerId("java-cfg-worker")
+                .setCompleted(TaskCompleted.newBuilder()
+                        .setTraceId(traceId)
+                        .setSuccess(true)
+                        .setSimpleText("parsed " + sourceFile)
+                        .build())
+                .build();
+        requestObserver.onNext(completedMsg);
+
+        // Close the stream
+        requestObserver.onCompleted();
+
+        // Wait for server to acknowledge
+        finishLatch.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        channel.shutdown();
     }
 
     private static void extractMethodCalls(MethodDeclaration method, List<String> calls, String fullClassName, ClassOrInterfaceDeclaration cls) {
