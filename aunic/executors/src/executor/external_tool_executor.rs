@@ -432,8 +432,12 @@ impl Executor for ExternalToolExecutor {
         if self.grpc_mode && self.grpc_port > 0 {
             match command.output() {
                 Ok(output) => {
+                    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                    if !stderr.is_empty() {
+                        log::info!(target: "aunic::executor", "[{}] stderr: {}", context.task_config.name, stderr);
+                    }
+
                     if !output.status.success() {
-                        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
                         log::warn!(target: "aunic::executor", "[{}] process failed: {}", context.task_config.name, stderr);
                         self.state = ExecutorState::Failed(stderr.clone());
                         return Ok(ExecutorOutput::failure(&context.task_config.name, &stderr));

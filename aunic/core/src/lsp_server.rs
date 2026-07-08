@@ -7,6 +7,9 @@ use crossbeam_channel::Sender;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::SystemTime;
+use std::sync::Weak;
+
+use crate::comm_monitor::CommMonitor;
 
 pub struct ActionContext {
     pub documents: Arc<DashMap<String, String>>,
@@ -127,10 +130,28 @@ impl TaskTracker {
 
 pub struct NotificationSender {
     sender: Sender<Message>,
+    monitor: Weak<CommMonitor>,
 }
 
 impl NotificationSender {
+    pub fn new(sender: Sender<Message>, monitor: Weak<CommMonitor>) -> Self {
+        Self { sender, monitor }
+    }
+
     pub fn send(&self, msg: Message) -> Result<(), ()> {
+        if let Some(monitor) = self.monitor.upgrade() {
+            match &msg {
+                Message::Notification(notif) => {
+                    monitor.log_lsp_server_notification(&notif.method, &notif.params);
+                }
+                Message::Response(resp) => {
+                    let method = "response".to_string();
+                    let result = resp.result.as_ref().unwrap_or(&serde_json::Value::Null);
+                    monitor.log_lsp_response(&method, result);
+                }
+                _ => {}
+            }
+        }
         self.sender.send(msg).map_err(|_| ())
     }
     
@@ -145,7 +166,7 @@ impl NotificationSender {
             params: serde_json::to_value(params).map_err(|_| ())?,
         };
         
-        self.sender.send(Message::Notification(notification)).map_err(|_| ())
+        self.send(Message::Notification(notification))
     }
 }
 
@@ -161,6 +182,7 @@ pub struct LspServer {
     task_tracker: Arc<TaskTracker>,
     action_to_tool: HashMap<String, String>,
     current_tool: Option<String>,
+    monitor: Option<Arc<CommMonitor>>,
 }
 
 impl LspServer {
@@ -175,7 +197,13 @@ impl LspServer {
             task_tracker: Arc::new(TaskTracker::new()),
             action_to_tool: HashMap::new(),
             current_tool: None,
+            monitor: None,
         }
+    }
+
+    pub fn with_monitor(mut self, monitor: Arc<CommMonitor>) -> Self {
+        self.monitor = Some(monitor);
+        self
     }
 
     pub fn register_tool(mut self, tool: ToolDescriptor) -> Self {
@@ -303,20 +331,27 @@ impl LspServer {
         let tool_registry = self.tool_registry;
         let task_tracker = self.task_tracker;
         let handler = make_handler();
+        let monitor = self.monitor;
 
         Self::ensure_builtin_actions(&mut actions, &mut custom_capabilities, &tool_registry, &task_tracker);
 
-        let sender = Arc::new(NotificationSender { sender: connection.sender.clone() });
+        let monitor_weak = monitor.as_ref().map(Arc::downgrade).unwrap_or_default();
+        let sender = Arc::new(NotificationSender { 
+            sender: connection.sender.clone(), 
+            monitor: monitor_weak.clone() 
+        });
         
         let shutdown_flag = Arc::new(AtomicBool::new(false));
         let shutdown_flag_clone = shutdown_flag.clone();
 
         log::info!(target: "aunic::lsp_server", "Starting outbound thread...");
+        let monitor_weak_clone = monitor_weak.clone();
         std::thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(async {
                 let mut broadcast_rx = outbound_rx;
                 let sender_clone = sender.clone();
+                let monitor_for_loop = monitor_weak;
                 loop {
                     if shutdown_flag_clone.load(Ordering::SeqCst) {
                         log::info!(target: "aunic::lsp_server", "Outbound thread received shutdown signal");
@@ -329,7 +364,7 @@ impl LspServer {
                                 Ok(event) => {
                                     let value = serde_json::to_value(event).unwrap();
                                     log::info!(target: "aunic::lsp_server", "Received outbound event: {:?}", value);
-                                    handler(&NotificationSender { sender: sender_clone.sender.clone() }, value);
+                                    handler(&NotificationSender { sender: sender_clone.sender.clone(), monitor: monitor_for_loop.clone() }, value);
                                 }
                                 Err(_) => break,
                             }
@@ -342,16 +377,30 @@ impl LspServer {
         });
 
         for msg in &connection.receiver {
+            if let Some(ref m) = monitor {
+                match &msg {
+                    Message::Request(req) => {
+                        m.log_lsp_request(&req.method, &req.params);
+                    }
+                    Message::Notification(notif) => {
+                        m.log_lsp_notification(&notif.method, &notif.params);
+                    }
+                    Message::Response(resp) => {
+                        m.log_lsp_response("response", resp.result.as_ref().unwrap_or(&serde_json::Value::Null));
+                    }
+                }
+            }
+
             match msg {
                 Message::Request(req) => {
                     log::debug!(target: "aunic::lsp_server", "Received request: {}", req.method);
 
                     match req.method.as_str() {
                         "initialize" => {
-                            Self::handle_initialize(&connection, &req, &custom_capabilities);
+                            Self::handle_initialize(&connection, &req, &custom_capabilities, &monitor_weak_clone);
                         }
                         "shutdown" => {
-                            Self::handle_shutdown(&connection, &req);
+                            Self::handle_shutdown(&connection, &req, &monitor_weak_clone);
                         }
                         "exit" => {
                             shutdown_flag.store(true, Ordering::SeqCst);
@@ -432,25 +481,55 @@ impl LspServer {
         let tool_registry = self.tool_registry;
         let task_tracker = self.task_tracker;
         let action_to_tool = self.action_to_tool;
+        let monitor = self.monitor;
+
+        log::info!(target: "aunic::lsp_server", "CommMonitor initialized: {}", monitor.is_some());
 
         Self::ensure_builtin_actions(&mut actions, &mut custom_capabilities, &tool_registry, &task_tracker);
 
+        let monitor_weak = monitor.as_ref().map(Arc::downgrade).unwrap_or_default();
         if let Some(handler) = on_start_handler {
-            let sender = NotificationSender { sender: connection.sender.clone() };
+            let sender = NotificationSender { 
+                sender: connection.sender.clone(), 
+                monitor: monitor_weak.clone() 
+            };
             handler(sender);
         }
 
+        log::info!(target: "aunic::lsp_server", "Entering message loop");
+        let mut msg_count = 0;
         for msg in &connection.receiver {
+            msg_count += 1;
+            log::info!(target: "aunic::lsp_server", "Received message #{}: {:?}", msg_count, msg);
+            
+            if let Some(ref m) = monitor {
+                log::info!(target: "aunic::lsp_server", "Logging message to CommMonitor");
+                match &msg {
+                    Message::Request(req) => {
+                        log::info!(target: "aunic::lsp_server", "Logging request: {}", req.method);
+                        m.log_lsp_request(&req.method, &req.params);
+                    }
+                    Message::Notification(notif) => {
+                        log::info!(target: "aunic::lsp_server", "Logging notification: {}", notif.method);
+                        m.log_lsp_notification(&notif.method, &notif.params);
+                    }
+                    Message::Response(resp) => {
+                        log::info!(target: "aunic::lsp_server", "Logging response: {:?}", resp.id);
+                        m.log_lsp_response("response", resp.result.as_ref().unwrap_or(&serde_json::Value::Null));
+                    }
+                }
+            }
+
             match msg {
                 Message::Request(req) => {
                     log::debug!(target: "aunic::lsp_server", "Received request: {}", req.method);
 
                     match req.method.as_str() {
                         "initialize" => {
-                            Self::handle_initialize(&connection, &req, &custom_capabilities);
+                            Self::handle_initialize(&connection, &req, &custom_capabilities, &monitor_weak);
                         }
                         "shutdown" => {
-                            Self::handle_shutdown(&connection, &req);
+                            Self::handle_shutdown(&connection, &req, &monitor_weak);
                         }
                         "textDocument/documentHighlight" => {
                             if let Some(ref handler) = document_highlight_handler {
@@ -464,14 +543,14 @@ impl LspServer {
                                             result: Some(serde_json::to_value(highlights).unwrap()),
                                             error: None,
                                         };
-                                        let _ = connection.sender.send(Message::Response(resp));
+                                        Self::send_message_with_log(&connection.sender, Message::Response(resp), &monitor_weak);
                                     } else {
                                         let resp = Response {
                                             id: req.id.clone(),
                                             result: Some(serde_json::Value::Null),
                                             error: None,
                                         };
-                                        let _ = connection.sender.send(Message::Response(resp));
+                                        Self::send_message_with_log(&connection.sender, Message::Response(resp), &monitor_weak);
                                     }
                                 }
                             }
@@ -514,20 +593,20 @@ impl LspServer {
                                     let interaction = name.strip_prefix("aunic/").unwrap_or(name).to_string();
 
                                     let task_info = task_tracker.start_task(trace_id.clone(), worker_id.clone(), interaction.clone());
-                                    let _ = Self::send_task_notification(&connection.sender, "TaskStarted", &task_info);
+                                    let _ = Self::send_task_notification(&connection.sender, "TaskStarted", &task_info, &monitor_weak);
 
                                     let result = handler(params, &ctx);
                                     log::info!(target: "aunic::lsp_server", "Handler result: {:?}", result);
 
                                     task_tracker.complete_task(&trace_id);
-                                    let _ = Self::send_task_completed_notification(&connection.sender, &trace_id, &worker_id, result.is_some());
+                                    let _ = Self::send_task_completed_notification(&connection.sender, &trace_id, &worker_id, result.is_some(), &monitor_weak);
                                     
                                     let resp = Response {
                                         id: req.id.clone(),
                                         result: result.or(Some(serde_json::Value::Null)),
                                         error: None,
                                     };
-                                    let _ = connection.sender.send(Message::Response(resp));
+                                    Self::send_message_with_log(&connection.sender, Message::Response(resp), &monitor_weak);
                                 } else {
                                     log::warn!(target: "aunic::lsp_server", "No handler found for: {}", method);
                                 }
@@ -594,7 +673,24 @@ impl LspServer {
         }
     }
 
-    fn handle_initialize(connection: &Connection, req: &lsp_server::Request, custom_capabilities: &[String]) {
+    fn send_message_with_log(sender: &Sender<Message>, msg: Message, monitor: &Weak<CommMonitor>) {
+        if let Some(monitor) = monitor.upgrade() {
+            match &msg {
+                Message::Notification(notif) => {
+                    monitor.log_lsp_server_notification(&notif.method, &notif.params);
+                }
+                Message::Response(resp) => {
+                    let method = "response".to_string();
+                    let result = resp.result.as_ref().unwrap_or(&serde_json::Value::Null);
+                    monitor.log_lsp_response(&method, result);
+                }
+                _ => {}
+            }
+        }
+        let _ = sender.send(msg);
+    }
+
+    fn handle_initialize(connection: &Connection, req: &lsp_server::Request, custom_capabilities: &[String], monitor: &Weak<CommMonitor>) {
         log::info!(target: "aunic::lsp_server", "Handling initialize request");
         
         let id = req.clone().id;
@@ -629,7 +725,7 @@ impl LspServer {
         };
 
         log::info!(target: "aunic::lsp_server", "Sending initialize response");
-        let _ = connection.sender.send(Message::Response(resp));
+        Self::send_message_with_log(&connection.sender, Message::Response(resp), monitor);
         log::info!(target: "aunic::lsp_server", "Initialize response sent successfully");
 
         let notification = Notification {
@@ -639,7 +735,7 @@ impl LspServer {
                 "timestamp": chrono::Utc::now().to_rfc3339()
             }),
         };
-        let _ = connection.sender.send(Message::Notification(notification));
+        Self::send_message_with_log(&connection.sender, Message::Notification(notification), monitor);
         log::info!(target: "aunic::lsp_server", "Sent aunic/connected notification");
     }
 
@@ -663,7 +759,7 @@ impl LspServer {
         }
     }
 
-    fn send_task_notification(sender: &Sender<Message>, event_type: &str, task_info: &TaskInfo) -> Result<(), ()> {
+    fn send_task_notification(sender: &Sender<Message>, event_type: &str, task_info: &TaskInfo, monitor: &Weak<CommMonitor>) -> Result<(), ()> {
         let params = serde_json::json!({
             event_type: {
                 "trace_id": task_info.trace_id,
@@ -675,10 +771,13 @@ impl LspServer {
             method: "aunic/workerStatusChanged".to_string(),
             params,
         };
+        if let Some(m) = monitor.upgrade() {
+            m.log_lsp_server_notification(&notification.method, &notification.params);
+        }
         sender.send(Message::Notification(notification)).map_err(|_| ())
     }
 
-    fn send_task_completed_notification(sender: &Sender<Message>, trace_id: &str, worker_id: &str, success: bool) -> Result<(), ()> {
+    fn send_task_completed_notification(sender: &Sender<Message>, trace_id: &str, worker_id: &str, success: bool, monitor: &Weak<CommMonitor>) -> Result<(), ()> {
         let event_type = if success { "TaskCompleted" } else { "TaskFailed" };
         let params = if success {
             serde_json::json!({
@@ -700,17 +799,20 @@ impl LspServer {
             method: "aunic/workerStatusChanged".to_string(),
             params,
         };
+        if let Some(m) = monitor.upgrade() {
+            m.log_lsp_server_notification(&notification.method, &notification.params);
+        }
         sender.send(Message::Notification(notification)).map_err(|_| ())
     }
 
-    fn handle_shutdown(connection: &Connection, req: &lsp_server::Request) {
+    fn handle_shutdown(connection: &Connection, req: &lsp_server::Request, monitor: &Weak<CommMonitor>) {
         let id = req.id.clone();
         let resp = Response {
             id,
             result: Some(serde_json::Value::Null),
             error: None,
         };
-        let _ = connection.sender.send(Message::Response(resp));
+        Self::send_message_with_log(&connection.sender, Message::Response(resp), monitor);
     }
 }
 

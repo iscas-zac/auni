@@ -242,7 +242,9 @@ impl CfgInterPath {
                             for call_edge in graph.outgoing_edges(edge.to) {
                                 if call_edge.relation == aunic::graph::Relation::calls() {
                                     if let Some(called) = graph.get_node(call_edge.to) {
-                                        let called_short = called.name.split('(').next().unwrap_or(&called.name);
+                                        let called_short = called.attributes.get("short_name")
+                                            .map(|s| s.as_str())
+                                            .unwrap_or_else(|| called.name.split('(').next().unwrap_or(&called.name));
                                         if called_short == target_short || called.name.starts_with(target_short) {
                                             return true;
                                         }

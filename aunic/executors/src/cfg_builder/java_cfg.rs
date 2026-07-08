@@ -71,23 +71,26 @@ impl JavaCfgBuilder {
 
         let func_location = node_location(node, file_id);
 
-        let entry_bb_id = ctx.next_bb_id(&method_sig, "entry");
-        let mut blocks: HashMap<String, BasicBlock> = HashMap::new();
+        let entry_bb_id = ctx.next_bb_id();
+        let mut blocks: HashMap<u64, BasicBlock> = HashMap::new();
 
         let mut current_bb = BasicBlock {
-            id: entry_bb_id.clone(),
+            id: entry_bb_id,
             label: "entry".to_string(),
             parent_function: method_sig.clone(),
             instructions: Vec::new(),
             terminator: Terminator::Unreachable,
+            attributes: HashMap::new(),
         };
+        current_bb.attributes.insert("function".to_string(), method_sig.clone());
+        current_bb.attributes.insert("label".to_string(), "entry".to_string());
 
         Self::process_block(body_node, source, file_id, ctx, &method_sig, &mut current_bb, &mut blocks);
 
         if matches!(current_bb.terminator, Terminator::Unreachable) {
             current_bb.terminator = Terminator::Return(None);
         }
-        blocks.insert(current_bb.id.clone(), current_bb);
+        blocks.insert(current_bb.id, current_bb);
 
         Some(FunctionCfg {
             function_name: method_name,
@@ -168,7 +171,7 @@ impl JavaCfgBuilder {
         ctx: &mut CfgBuilderContext,
         func_sig: &str,
         current_bb: &mut BasicBlock,
-        blocks: &mut HashMap<String, BasicBlock>,
+        blocks: &mut HashMap<u64, BasicBlock>,
     ) {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
@@ -177,7 +180,7 @@ impl JavaCfgBuilder {
                 "local_variable_declaration" => {
                     Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
                     let text = node_text(child, source);
-                    let instr_id = ctx.next_instr_id(func_sig, "decl");
+                    let instr_id = ctx.next_instr_id();
                     let mut instr = Instruction::new(
                         instr_id,
                         InstructionKind::Assign,
@@ -210,7 +213,7 @@ impl JavaCfgBuilder {
                 "return_statement" => {
                     Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
                     let text = node_text(child, source);
-                    let instr_id = ctx.next_instr_id(func_sig, "ret");
+                    let instr_id = ctx.next_instr_id();
                     let ret_expr = {
                         let mut c = child.walk();
                         child.children(&mut c)
@@ -228,13 +231,13 @@ impl JavaCfgBuilder {
                     }
                     current_bb.instructions.push(instr);
                     current_bb.terminator = Terminator::Return(ret_expr);
-                    let bb_id = current_bb.id.clone();
+                    let bb_id = current_bb.id;
                     blocks.insert(bb_id, std::mem::replace(current_bb, Self::new_bb(ctx, func_sig, "after_return")));
                 }
                 "throw_statement" => {
                     Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
                     let text = node_text(child, source);
-                    let instr_id = ctx.next_instr_id(func_sig, "throw");
+                    let instr_id = ctx.next_instr_id();
                     current_bb.instructions.push(Instruction::new(
                         instr_id,
                         InstructionKind::Other,
@@ -249,29 +252,29 @@ impl JavaCfgBuilder {
                             .unwrap_or_else(|| "Unknown".to_string())
                     };
                     current_bb.terminator = Terminator::Throw { exception_type };
-                    let bb_id = current_bb.id.clone();
+                    let bb_id = current_bb.id;
                     blocks.insert(bb_id, std::mem::replace(current_bb, Self::new_bb(ctx, func_sig, "after_throw")));
                 }
                 "block" => {
                     Self::process_block(child, source, file_id, ctx, func_sig, current_bb, blocks);
                 }
                 "break_statement" => {
-                    let after_id = ctx.next_bb_id(func_sig, "after_break");
+                    let after_id = ctx.next_bb_id();
                     current_bb.terminator = Terminator::Jump(after_id);
-                    let bb_id = current_bb.id.clone();
+                    let bb_id = current_bb.id;
                     blocks.insert(bb_id, std::mem::replace(current_bb, Self::new_bb(ctx, func_sig, "after_break")));
                 }
                 "continue_statement" => {
-                    let after_id = ctx.next_bb_id(func_sig, "after_continue");
+                    let after_id = ctx.next_bb_id();
                     current_bb.terminator = Terminator::Jump(after_id);
-                    let bb_id = current_bb.id.clone();
+                    let bb_id = current_bb.id;
                     blocks.insert(bb_id, std::mem::replace(current_bb, Self::new_bb(ctx, func_sig, "after_continue")));
                 }
                 _ => {
                     Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
                     let text = node_text(child, source);
                     if !text.trim().is_empty() && text.trim() != "}" {
-                        let instr_id = ctx.next_instr_id(func_sig, "other");
+                        let instr_id = ctx.next_instr_id();
                         current_bb.instructions.push(Instruction::new(
                             instr_id,
                             InstructionKind::Other,
@@ -296,7 +299,7 @@ impl JavaCfgBuilder {
         for child in node.children(&mut cursor) {
             if child.kind() == "method_invocation" {
                 let target = Self::extract_java_call_target(child, source);
-                let instr_id = ctx.next_instr_id(func_sig, "call");
+                let instr_id = ctx.next_instr_id();
                 current_bb.instructions.push(Instruction::new(
                     instr_id,
                     InstructionKind::Call,
@@ -306,7 +309,7 @@ impl JavaCfgBuilder {
             } else if child.kind() == "assignment_expression" {
                 Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
                 let text = node_text(child, source);
-                let instr_id = ctx.next_instr_id(func_sig, "assign");
+                let instr_id = ctx.next_instr_id();
                 let mut instr = Instruction::new(
                     instr_id,
                     InstructionKind::Assign,
@@ -319,7 +322,7 @@ impl JavaCfgBuilder {
                 current_bb.instructions.push(instr);
             } else if child.kind() == "update_expression" {
                 let text = node_text(child, source);
-                let instr_id = ctx.next_instr_id(func_sig, "update");
+                let instr_id = ctx.next_instr_id();
                 let mut instr = Instruction::new(
                     instr_id,
                     InstructionKind::Assign,
@@ -334,7 +337,7 @@ impl JavaCfgBuilder {
                 Self::extract_nested_calls(child, source, file_id, ctx, func_sig, &mut current_bb.instructions);
                 let text = node_text(child, source);
                 if !text.trim().is_empty() {
-                    let instr_id = ctx.next_instr_id(func_sig, "expr");
+                    let instr_id = ctx.next_instr_id();
                     current_bb.instructions.push(Instruction::new(
                         instr_id,
                         InstructionKind::Other,
@@ -386,7 +389,7 @@ impl JavaCfgBuilder {
         for child in node.children(&mut cursor) {
             if child.kind() == "method_invocation" {
                 let target = Self::extract_java_call_target(child, source);
-                let instr_id = ctx.next_instr_id(func_sig, "call");
+                let instr_id = ctx.next_instr_id();
                 instructions.push(Instruction::new(
                     instr_id,
                     InstructionKind::Call,
@@ -406,7 +409,7 @@ impl JavaCfgBuilder {
         ctx: &mut CfgBuilderContext,
         func_sig: &str,
         current_bb: &mut BasicBlock,
-        blocks: &mut HashMap<String, BasicBlock>,
+        blocks: &mut HashMap<u64, BasicBlock>,
     ) {
         let condition = {
             let mut c = node.walk();
@@ -417,7 +420,7 @@ impl JavaCfgBuilder {
             .map(|n| node_text(n, source))
             .unwrap_or_else(|| "true".to_string());
 
-        let cond_instr_id = ctx.next_instr_id(func_sig, "cond");
+        let cond_instr_id = ctx.next_instr_id();
         current_bb.instructions.push(Instruction::new(
             cond_instr_id,
             InstructionKind::Condition,
@@ -425,17 +428,17 @@ impl JavaCfgBuilder {
             condition.map(|n| node_location(n, file_id)),
         ));
 
-        let true_bb_id = ctx.next_bb_id(func_sig, "if_true");
-        let false_bb_id = ctx.next_bb_id(func_sig, "if_false");
-        let merge_bb_id = ctx.next_bb_id(func_sig, "if_merge");
+        let true_bb_id = ctx.next_bb_id();
+        let false_bb_id = ctx.next_bb_id();
+        let merge_bb_id = ctx.next_bb_id();
 
         current_bb.terminator = Terminator::Branch {
             condition: condition_text,
-            true_bb: true_bb_id.clone(),
-            false_bb: false_bb_id.clone(),
+            true_bb: true_bb_id,
+            false_bb: false_bb_id,
         };
-        let branch_bb_id = current_bb.id.clone();
-        blocks.insert(branch_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "if_true", &true_bb_id)));
+        let branch_bb_id = current_bb.id;
+        blocks.insert(branch_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "if_true", true_bb_id)));
 
         let then_block = {
             let mut c = node.walk();
@@ -454,10 +457,10 @@ impl JavaCfgBuilder {
         }
 
         if matches!(current_bb.terminator, Terminator::Unreachable) {
-            current_bb.terminator = Terminator::Jump(merge_bb_id.clone());
+            current_bb.terminator = Terminator::Jump(merge_bb_id);
         }
-        let true_end_id = current_bb.id.clone();
-        blocks.insert(true_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "if_false", &false_bb_id)));
+        let true_end_id = current_bb.id;
+        blocks.insert(true_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "if_false", false_bb_id)));
 
         let else_block = {
             let mut c = node.walk();
@@ -500,10 +503,10 @@ impl JavaCfgBuilder {
         }
 
         if matches!(current_bb.terminator, Terminator::Unreachable) {
-            current_bb.terminator = Terminator::Jump(merge_bb_id.clone());
+            current_bb.terminator = Terminator::Jump(merge_bb_id);
         }
-        let false_end_id = current_bb.id.clone();
-        blocks.insert(false_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "if_merge", &merge_bb_id)));
+        let false_end_id = current_bb.id;
+        blocks.insert(false_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "if_merge", merge_bb_id)));
     }
 
     fn process_for(
@@ -513,7 +516,7 @@ impl JavaCfgBuilder {
         ctx: &mut CfgBuilderContext,
         func_sig: &str,
         current_bb: &mut BasicBlock,
-        blocks: &mut HashMap<String, BasicBlock>,
+        blocks: &mut HashMap<u64, BasicBlock>,
     ) {
         let mut cursor = node.walk();
         let children: Vec<Node> = node.children(&mut cursor).collect();
@@ -530,7 +533,7 @@ impl JavaCfgBuilder {
 
         if let Some(init_node) = initializer {
             let text = node_text(*init_node, source);
-            let instr_id = ctx.next_instr_id(func_sig, "for_init");
+            let instr_id = ctx.next_instr_id();
             let mut instr = Instruction::new(
                 instr_id,
                 InstructionKind::Assign,
@@ -543,39 +546,39 @@ impl JavaCfgBuilder {
             current_bb.instructions.push(instr);
         }
 
-        let header_bb_id = ctx.next_bb_id(func_sig, "for_header");
-        let body_bb_id = ctx.next_bb_id(func_sig, "for_body");
-        let exit_bb_id = ctx.next_bb_id(func_sig, "for_exit");
+        let header_bb_id = ctx.next_bb_id();
+        let body_bb_id = ctx.next_bb_id();
+        let exit_bb_id = ctx.next_bb_id();
 
         let cond_text = condition
             .map(|n| node_text(*n, source))
             .unwrap_or_else(|| "true".to_string());
 
-        current_bb.terminator = Terminator::Jump(header_bb_id.clone());
-        let pre_bb_id = current_bb.id.clone();
-        blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "for_header", &header_bb_id)));
+        current_bb.terminator = Terminator::Jump(header_bb_id);
+        let pre_bb_id = current_bb.id;
+        blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "for_header", header_bb_id)));
 
         current_bb.instructions.push(Instruction::new(
-            ctx.next_instr_id(func_sig, "for_cond"),
+            ctx.next_instr_id(),
             InstructionKind::Condition,
             cond_text.clone(),
             condition.map(|n| node_location(*n, file_id)),
         ));
         current_bb.terminator = Terminator::Branch {
             condition: cond_text,
-            true_bb: body_bb_id.clone(),
-            false_bb: exit_bb_id.clone(),
+            true_bb: body_bb_id,
+            false_bb: exit_bb_id,
         };
-        let header_id = current_bb.id.clone();
-        blocks.insert(header_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "for_body", &body_bb_id)));
+        let header_id = current_bb.id;
+        blocks.insert(header_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "for_body", body_bb_id)));
 
         Self::process_block(body, source, file_id, ctx, func_sig, current_bb, blocks);
 
         if matches!(current_bb.terminator, Terminator::Unreachable) {
-            current_bb.terminator = Terminator::Jump(header_bb_id.clone());
+            current_bb.terminator = Terminator::Jump(header_bb_id);
         }
-        let body_end_id = current_bb.id.clone();
-        blocks.insert(body_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "for_exit", &exit_bb_id)));
+        let body_end_id = current_bb.id;
+        blocks.insert(body_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "for_exit", exit_bb_id)));
     }
 
     fn process_while(
@@ -585,7 +588,7 @@ impl JavaCfgBuilder {
         ctx: &mut CfgBuilderContext,
         func_sig: &str,
         current_bb: &mut BasicBlock,
-        blocks: &mut HashMap<String, BasicBlock>,
+        blocks: &mut HashMap<u64, BasicBlock>,
     ) {
         let condition = {
             let mut c = node.walk();
@@ -602,37 +605,37 @@ impl JavaCfgBuilder {
             .map(|n| node_text(n, source))
             .unwrap_or_else(|| "true".to_string());
 
-        let header_bb_id = ctx.next_bb_id(func_sig, "while_header");
-        let body_bb_id = ctx.next_bb_id(func_sig, "while_body");
-        let exit_bb_id = ctx.next_bb_id(func_sig, "while_exit");
+        let header_bb_id = ctx.next_bb_id();
+        let body_bb_id = ctx.next_bb_id();
+        let exit_bb_id = ctx.next_bb_id();
 
-        current_bb.terminator = Terminator::Jump(header_bb_id.clone());
-        let pre_bb_id = current_bb.id.clone();
-        blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "while_header", &header_bb_id)));
+        current_bb.terminator = Terminator::Jump(header_bb_id);
+        let pre_bb_id = current_bb.id;
+        blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "while_header", header_bb_id)));
 
         current_bb.instructions.push(Instruction::new(
-            ctx.next_instr_id(func_sig, "while_cond"),
+            ctx.next_instr_id(),
             InstructionKind::Condition,
             cond_text.clone(),
             condition.map(|n| node_location(n, file_id)),
         ));
         current_bb.terminator = Terminator::Branch {
             condition: cond_text,
-            true_bb: body_bb_id.clone(),
-            false_bb: exit_bb_id.clone(),
+            true_bb: body_bb_id,
+            false_bb: exit_bb_id,
         };
-        let header_id = current_bb.id.clone();
-        blocks.insert(header_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "while_body", &body_bb_id)));
+        let header_id = current_bb.id;
+        blocks.insert(header_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "while_body", body_bb_id)));
 
         if let Some(body_node) = body {
             Self::process_block(body_node, source, file_id, ctx, func_sig, current_bb, blocks);
         }
 
         if matches!(current_bb.terminator, Terminator::Unreachable) {
-            current_bb.terminator = Terminator::Jump(header_bb_id.clone());
+            current_bb.terminator = Terminator::Jump(header_bb_id);
         }
-        let body_end_id = current_bb.id.clone();
-        blocks.insert(body_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "while_exit", &exit_bb_id)));
+        let body_end_id = current_bb.id;
+        blocks.insert(body_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "while_exit", exit_bb_id)));
     }
 
     fn process_do_while(
@@ -642,7 +645,7 @@ impl JavaCfgBuilder {
         ctx: &mut CfgBuilderContext,
         func_sig: &str,
         current_bb: &mut BasicBlock,
-        blocks: &mut HashMap<String, BasicBlock>,
+        blocks: &mut HashMap<u64, BasicBlock>,
     ) {
         let body = {
             let mut c = node.walk();
@@ -658,37 +661,37 @@ impl JavaCfgBuilder {
             .map(|n| node_text(n, source))
             .unwrap_or_else(|| "true".to_string());
 
-        let body_bb_id = ctx.next_bb_id(func_sig, "do_body");
-        let cond_bb_id = ctx.next_bb_id(func_sig, "do_cond");
-        let exit_bb_id = ctx.next_bb_id(func_sig, "do_exit");
+        let body_bb_id = ctx.next_bb_id();
+        let cond_bb_id = ctx.next_bb_id();
+        let exit_bb_id = ctx.next_bb_id();
 
-        current_bb.terminator = Terminator::Jump(body_bb_id.clone());
-        let pre_bb_id = current_bb.id.clone();
-        blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "do_body", &body_bb_id)));
+        current_bb.terminator = Terminator::Jump(body_bb_id);
+        let pre_bb_id = current_bb.id;
+        blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "do_body", body_bb_id)));
 
         if let Some(body_node) = body {
             Self::process_block(body_node, source, file_id, ctx, func_sig, current_bb, blocks);
         }
 
         if matches!(current_bb.terminator, Terminator::Unreachable) {
-            current_bb.terminator = Terminator::Jump(cond_bb_id.clone());
+            current_bb.terminator = Terminator::Jump(cond_bb_id);
         }
-        let body_end_id = current_bb.id.clone();
-        blocks.insert(body_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "do_cond", &cond_bb_id)));
+        let body_end_id = current_bb.id;
+        blocks.insert(body_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "do_cond", cond_bb_id)));
 
         current_bb.instructions.push(Instruction::new(
-            ctx.next_instr_id(func_sig, "do_cond"),
+            ctx.next_instr_id(),
             InstructionKind::Condition,
             cond_text.clone(),
             condition.map(|n| node_location(n, file_id)),
         ));
         current_bb.terminator = Terminator::Branch {
             condition: cond_text,
-            true_bb: body_bb_id.clone(),
-            false_bb: exit_bb_id.clone(),
+            true_bb: body_bb_id,
+            false_bb: exit_bb_id,
         };
-        let cond_id = current_bb.id.clone();
-        blocks.insert(cond_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "do_exit", &exit_bb_id)));
+        let cond_id = current_bb.id;
+        blocks.insert(cond_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "do_exit", exit_bb_id)));
     }
 
     fn process_enhanced_for(
@@ -698,11 +701,11 @@ impl JavaCfgBuilder {
         ctx: &mut CfgBuilderContext,
         func_sig: &str,
         current_bb: &mut BasicBlock,
-        blocks: &mut HashMap<String, BasicBlock>,
+        blocks: &mut HashMap<u64, BasicBlock>,
     ) {
         let text = node_text(node, source);
         let full_text = format!("/* enhanced for */ {}", text);
-        let instr_id = ctx.next_instr_id(func_sig, "foreach_init");
+        let instr_id = ctx.next_instr_id();
         let mut instr = Instruction::new(
             instr_id,
             InstructionKind::Assign,
@@ -714,27 +717,27 @@ impl JavaCfgBuilder {
         }
         current_bb.instructions.push(instr);
 
-        let header_bb_id = ctx.next_bb_id(func_sig, "foreach_header");
-        let body_bb_id = ctx.next_bb_id(func_sig, "foreach_body");
-        let exit_bb_id = ctx.next_bb_id(func_sig, "foreach_exit");
+        let header_bb_id = ctx.next_bb_id();
+        let body_bb_id = ctx.next_bb_id();
+        let exit_bb_id = ctx.next_bb_id();
 
-        current_bb.terminator = Terminator::Jump(header_bb_id.clone());
-        let pre_bb_id = current_bb.id.clone();
-        blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "foreach_header", &header_bb_id)));
+        current_bb.terminator = Terminator::Jump(header_bb_id);
+        let pre_bb_id = current_bb.id;
+        blocks.insert(pre_bb_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "foreach_header", header_bb_id)));
 
         current_bb.instructions.push(Instruction::new(
-            ctx.next_instr_id(func_sig, "foreach_cond"),
+            ctx.next_instr_id(),
             InstructionKind::Condition,
             "hasNext()".to_string(),
             Some(node_location(node, file_id)),
         ));
         current_bb.terminator = Terminator::Branch {
             condition: "hasNext()".to_string(),
-            true_bb: body_bb_id.clone(),
-            false_bb: exit_bb_id.clone(),
+            true_bb: body_bb_id,
+            false_bb: exit_bb_id,
         };
-        let header_id = current_bb.id.clone();
-        blocks.insert(header_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "foreach_body", &body_bb_id)));
+        let header_id = current_bb.id;
+        blocks.insert(header_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "foreach_body", body_bb_id)));
 
         let body = {
             let mut c = node.walk();
@@ -746,31 +749,39 @@ impl JavaCfgBuilder {
         }
 
         if matches!(current_bb.terminator, Terminator::Unreachable) {
-            current_bb.terminator = Terminator::Jump(header_bb_id.clone());
+            current_bb.terminator = Terminator::Jump(header_bb_id);
         }
-        let body_end_id = current_bb.id.clone();
-        blocks.insert(body_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "foreach_exit", &exit_bb_id)));
+        let body_end_id = current_bb.id;
+        blocks.insert(body_end_id, std::mem::replace(current_bb, Self::new_bb_with_id(func_sig, "foreach_exit", exit_bb_id)));
     }
 
     fn new_bb(ctx: &mut CfgBuilderContext, func_sig: &str, hint: &str) -> BasicBlock {
-        let id = ctx.next_bb_id(func_sig, hint);
-        BasicBlock {
+        let id = ctx.next_bb_id();
+        let mut bb = BasicBlock {
             id,
             label: hint.to_string(),
             parent_function: func_sig.to_string(),
             instructions: Vec::new(),
             terminator: Terminator::Unreachable,
-        }
+            attributes: HashMap::new(),
+        };
+        bb.attributes.insert("function".to_string(), func_sig.to_string());
+        bb.attributes.insert("label".to_string(), hint.to_string());
+        bb
     }
 
-    fn new_bb_with_id(func_sig: &str, hint: &str, id: &str) -> BasicBlock {
-        BasicBlock {
-            id: id.to_string(),
+    fn new_bb_with_id(func_sig: &str, hint: &str, id: u64) -> BasicBlock {
+        let mut bb = BasicBlock {
+            id,
             label: hint.to_string(),
             parent_function: func_sig.to_string(),
             instructions: Vec::new(),
             terminator: Terminator::Unreachable,
-        }
+            attributes: HashMap::new(),
+        };
+        bb.attributes.insert("function".to_string(), func_sig.to_string());
+        bb.attributes.insert("label".to_string(), hint.to_string());
+        bb
     }
 }
 

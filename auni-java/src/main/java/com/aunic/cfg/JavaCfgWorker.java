@@ -4,10 +4,6 @@ import com.github.javaparser.JavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
-import com.github.javaparser.ast.stmt.*;
-import com.github.javaparser.ast.expr.*;
-import com.github.javaparser.ast.body.AnnotationDeclaration;
-import com.github.javaparser.ast.body.AnnotationMemberDeclaration;
 
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
@@ -21,165 +17,15 @@ import com.aunic.GraphFragment;
 import com.aunic.Edge;
 import com.aunic.AnalysisOrchestratorGrpc;
 
-import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileWriter;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
-import java.util.stream.Collectors;
 
 public class JavaCfgWorker {
 
     private static final String VERSION = "0.1.0";
-
-    static class Location {
-        int line;
-        int column;
-        int offset;
-
-        Location(int line, int column, int offset) {
-            this.line = line;
-            this.column = column;
-            this.offset = offset;
-        }
-    }
-
-    static class InstructionInfo {
-        String id;
-        String kind;
-        String text;
-        Location start;
-        Location end;
-        boolean hasLocation;
-    }
-
-    static class BasicBlockInfo {
-        String id;
-        String label;
-        List<InstructionInfo> instructions = new ArrayList<>();
-        String terminatorType = "";
-        String terminatorCondition = "";
-        String terminatorTrueBB = "";
-        String terminatorFalseBB = "";
-        String terminatorJumpTarget = "";
-    }
-
-    static class FunctionCfgInfo {
-        String name;
-        String signature;
-        String returnType;
-        List<String[]> parameters = new ArrayList<>();
-        List<String> calls = new ArrayList<>();
-        String sourceFile;
-        boolean isMethod;
-        String className;
-        String entryBB;
-        int startLine = -1;
-        boolean isNative = false;
-        List<BasicBlockInfo> blocks = new ArrayList<>();
-        List<AnnotationInfo> annotations = new ArrayList<>();
-        java.util.Map<String, String> localMethodSigs = new java.util.LinkedHashMap<>();
-    }
-
-    static class AnnotationInfo {
-        String name;
-        Map<String, String> attributes = new LinkedHashMap<>();
-
-        AnnotationInfo(String name) {
-            this.name = name;
-        }
-    }
-
-    static class CfgBuilder {
-        private final String funcSig;
-        private int bbCounter = 0;
-        private int instrCounter = 0;
-        private BasicBlockInfo currentBB = null;
-        private boolean hasCurrentBB = false;
-        private final List<BasicBlockInfo> finishedBlocks = new ArrayList<>();
-
-        CfgBuilder(String funcSig) {
-            this.funcSig = funcSig;
-        }
-
-        String nextBBId(String hint) {
-            return funcSig + "__BB" + (bbCounter++) + "_" + hint;
-        }
-
-        String nextInstrId(String kind) {
-            return funcSig + "__i" + (instrCounter++) + "_" + kind;
-        }
-
-        BasicBlockInfo currentBB() {
-            return currentBB;
-        }
-
-        void startBB(String hint) {
-            if (hasCurrentBB && !currentBB.instructions.isEmpty()) {
-                if (currentBB.terminatorType.isEmpty()) {
-                    currentBB.terminatorType = "jump";
-                    currentBB.terminatorJumpTarget = "";
-                }
-                finishedBlocks.add(currentBB);
-            }
-            currentBB = new BasicBlockInfo();
-            currentBB.id = nextBBId(hint);
-            currentBB.label = hint;
-            hasCurrentBB = true;
-        }
-
-        void setTerminatorJump(String target) {
-            currentBB.terminatorType = "jump";
-            currentBB.terminatorJumpTarget = target;
-        }
-
-        void setTerminatorBranch(String condition, String trueBB, String falseBB) {
-            currentBB.terminatorType = "branch";
-            currentBB.terminatorCondition = condition;
-            currentBB.terminatorTrueBB = trueBB;
-            currentBB.terminatorFalseBB = falseBB;
-        }
-
-        void setTerminatorReturn() {
-            currentBB.terminatorType = "return";
-        }
-
-        void setTerminatorUnreachable() {
-            currentBB.terminatorType = "unreachable";
-        }
-
-        void addInstruction(String kind, String text, com.github.javaparser.ast.Node node) {
-            InstructionInfo instr = new InstructionInfo();
-            instr.id = nextInstrId(kind);
-            instr.kind = kind;
-            instr.text = text;
-
-            if (node.getRange().isPresent() && node.getTokenRange().isPresent()) {
-                var range = node.getRange().get();
-                instr.start = new Location(range.begin.line - 1, range.begin.column - 1, -1);
-                instr.end = new Location(range.end.line - 1, range.end.column - 1, -1);
-                instr.hasLocation = true;
-            } else {
-                instr.hasLocation = false;
-            }
-
-            currentBB.instructions.add(instr);
-        }
-
-        List<BasicBlockInfo> finish() {
-            if (hasCurrentBB) {
-                if (currentBB.terminatorType.isEmpty()) {
-                    currentBB.terminatorType = "return";
-                }
-                finishedBlocks.add(currentBB);
-                currentBB = null;
-                hasCurrentBB = false;
-            }
-            return finishedBlocks;
-        }
-    }
 
     public static void main(String[] args) throws Exception {
         if (args.length < 1) {
@@ -222,14 +68,13 @@ public class JavaCfgWorker {
         CompilationUnit cu = parser.parse(sourceContent).getResult()
                 .orElseThrow(() -> new RuntimeException("Failed to parse " + finalSourceFile));
 
-        List<FunctionCfgInfo> functions = parseCompilationUnit(cu, finalSourceFile);
+        List<CfgDataStructures.FunctionCfgInfo> functions = parseCompilationUnit(cu, finalSourceFile);
 
         if (grpcPort > 0) {
             try {
                 sendViaGrpc(functions, grpcPort, finalSourceFile);
             } catch (Exception e) {
                 System.err.println("gRPC failed: " + e.getClass().getName() + ": " + e.getMessage());
-                // Fall back to stdout
                 String json = outputJson(functions);
                 System.out.println(json);
             }
@@ -246,8 +91,9 @@ public class JavaCfgWorker {
         }
     }
 
-    private static List<FunctionCfgInfo> parseCompilationUnit(CompilationUnit cu, String sourceFile) {
-        List<FunctionCfgInfo> functions = new ArrayList<>();
+    static List<CfgDataStructures.FunctionCfgInfo> parseCompilationUnit(CompilationUnit cu, String sourceFile) {
+        List<CfgDataStructures.FunctionCfgInfo> functions = new ArrayList<>();
+        CfgDataStructures.newInstrForAssign.clear();
 
         cu.findAll(ClassOrInterfaceDeclaration.class).forEach(cls -> {
             String className = cls.getNameAsString();
@@ -268,7 +114,7 @@ public class JavaCfgWorker {
             });
 
             cls.findAll(MethodDeclaration.class).forEach(method -> {
-                FunctionCfgInfo info = new FunctionCfgInfo();
+                CfgDataStructures.FunctionCfgInfo info = new CfgDataStructures.FunctionCfgInfo();
                 info.name = method.getNameAsString();
                 info.isMethod = true;
                 info.className = className;
@@ -278,11 +124,32 @@ public class JavaCfgWorker {
                 info.localMethodSigs = new java.util.LinkedHashMap<>(localMethodSigs);
 
                 if (method.getRange().isPresent()) {
-                    info.startLine = method.getRange().get().begin.line - 1;
+                    var range = method.getRange().get();
+                    info.startLine = range.begin.line - 1;
+                    info.startColumn = range.begin.column - 1;
+                    info.endLine = range.end.line - 1;
+                    info.endColumn = range.end.column;
+                }
+
+                if (method.getName().getRange().isPresent()) {
+                    var range = method.getName().getRange().get();
+                    info.nameStartLine = range.begin.line - 1;
+                    info.nameStartColumn = range.begin.column - 1;
+                    info.nameEndLine = range.end.line - 1;
+                    info.nameEndColumn = range.end.column;
                 }
 
                 method.getParameters().forEach(p -> {
                     info.parameters.add(new String[]{p.getNameAsString(), p.getType().asString()});
+                    int[] span = new int[]{-1, -1, -1, -1};
+                    if (p.getName().getRange().isPresent()) {
+                        var range = p.getName().getRange().get();
+                        span[0] = range.begin.line - 1;
+                        span[1] = range.begin.column - 1;
+                        span[2] = range.end.line - 1;
+                        span[3] = range.end.column;
+                    }
+                    info.parameterSpans.add(span);
                 });
 
                 StringBuilder params = new StringBuilder();
@@ -292,12 +159,12 @@ public class JavaCfgWorker {
                 }
                 info.signature = fullClassName + "." + info.name + "(" + params + "):" + info.returnType;
 
-                extractMethodCalls(method, info.calls, fullClassName, cls);
+                CfgUtils.extractMethodCalls(method, info.calls, fullClassName, cls);
 
-                extractAnnotations(method, info);
+                CfgUtils.extractAnnotations(method, info);
 
                 if (method.getBody().isPresent()) {
-                    buildCfg(method, info);
+                    StmtProcessor.buildCfg(method, info);
                 }
 
                 functions.add(info);
@@ -307,9 +174,7 @@ public class JavaCfgWorker {
         return functions;
     }
 
-    private static void sendViaGrpc(List<FunctionCfgInfo> functions, int grpcPort, String sourceFile) throws Exception {
-        // In DAG mode, the worker connects, sends fragments immediately, and exits.
-        // This is simpler than the full AunicWorker flow which waits for StartTask.
+    private static void sendViaGrpc(List<CfgDataStructures.FunctionCfgInfo> functions, int grpcPort, String sourceFile) throws Exception {
         String target = "127.0.0.1:" + grpcPort;
         ManagedChannel channel = ManagedChannelBuilder.forTarget(target)
                 .usePlaintext()
@@ -337,7 +202,6 @@ public class JavaCfgWorker {
 
         StreamObserver<WorkerMessage> requestObserver = stub.connectWorker(responseObserver);
 
-        // Send WorkerReady
         WorkerMessage readyMsg = WorkerMessage.newBuilder()
                 .setWorkerId("java-cfg-worker")
                 .setReady(WorkerReady.newBuilder()
@@ -347,13 +211,17 @@ public class JavaCfgWorker {
                 .build();
         requestObserver.onNext(readyMsg);
 
-        // Build and send GraphFragment
         String traceId = "java-" + sourceFile;
         List<com.aunic.Node> nodes = new ArrayList<>();
         List<Edge> edges = new ArrayList<>();
 
-        for (FunctionCfgInfo func : functions) {
-            // Function/method node
+        // TODO: nextGlobalId - 当前使用硬编码大数值避免ID冲突，长期方案应改为：
+        // 1. 外部工具不直接分配数字ID，而是发送字符串名称（函数签名等）
+        // 2. 由 orchestrator 的 node_name_to_id map 统一处理ID分配
+        // 3. CFG内部节点（BB、instruction）使用工具前缀命名空间或由orchestrator分配
+        long nextGlobalId = 1000000;
+
+        for (CfgDataStructures.FunctionCfgInfo func : functions) {
             com.aunic.Node.Builder funcNode = com.aunic.Node.newBuilder()
                     .setId(func.signature)
                     .setNodeType("method")
@@ -365,108 +233,248 @@ public class JavaCfgWorker {
             }
             if (func.startLine >= 0) {
                 funcNode.putAttributes("start_line", String.valueOf(func.startLine));
+                funcNode.putAttributes("start_column", String.valueOf(func.startColumn));
+                funcNode.putAttributes("end_line", String.valueOf(func.endLine));
+                funcNode.putAttributes("end_column", String.valueOf(func.endColumn));
+            }
+            if (func.nameStartLine >= 0) {
+                funcNode.putAttributes("name_start_line", String.valueOf(func.nameStartLine));
+                funcNode.putAttributes("name_start_column", String.valueOf(func.nameStartColumn));
+                funcNode.putAttributes("name_end_line", String.valueOf(func.nameEndLine));
+                funcNode.putAttributes("name_end_column", String.valueOf(func.nameEndColumn));
             }
             if (func.isNative) {
                 funcNode.putAttributes("is_native", "true");
             }
             nodes.add(funcNode.build());
 
-            // Parameter nodes
             for (int pi = 0; pi < func.parameters.size(); pi++) {
-                nodes.add(com.aunic.Node.newBuilder()
-                        .setId(func.signature + "#" + pi + ":" + func.parameters.get(pi)[1])
+                long paramId = nextGlobalId++;
+                com.aunic.Node.Builder paramNode = com.aunic.Node.newBuilder()
+                        .setId(String.valueOf(paramId))
                         .setNodeType("parameter")
                         .putAttributes("name", func.parameters.get(pi)[0])
-                        .build());
+                        .putAttributes("function", func.signature)
+                        .putAttributes("index", String.valueOf(pi));
+                if (pi < func.parameterSpans.size()) {
+                    int[] span = func.parameterSpans.get(pi);
+                    if (span[0] >= 0) {
+                        paramNode.putAttributes("source", func.sourceFile != null ? func.sourceFile : "")
+                                .putAttributes("name_start_line", String.valueOf(span[0]))
+                                .putAttributes("name_start_column", String.valueOf(span[1]))
+                                .putAttributes("name_end_line", String.valueOf(span[2]))
+                                .putAttributes("name_end_column", String.valueOf(span[3]));
+                    }
+                }
+                nodes.add(paramNode.build());
             }
 
-            // CFG entry node
-            String cfgEntryId = func.signature + "__cfg_entry";
+            long cfgEntryId = nextGlobalId++;
             nodes.add(com.aunic.Node.newBuilder()
-                    .setId(cfgEntryId)
+                    .setId(String.valueOf(cfgEntryId))
                     .setNodeType("cfg_entry")
                     .putAttributes("function", func.signature)
-                    .putAttributes("entry_bb", func.entryBB != null ? func.entryBB : "")
+                    .putAttributes("entry_bb", String.valueOf(func.entryBB))
                     .build());
 
-            // Basic block and instruction nodes
-            for (BasicBlockInfo bb : func.blocks) {
-                nodes.add(com.aunic.Node.newBuilder()
-                        .setId(bb.id)
+            for (CfgDataStructures.BasicBlockInfo bb : func.blocks) {
+                com.aunic.Node.Builder bbNode = com.aunic.Node.newBuilder()
+                        .setId(String.valueOf(bb.id))
                         .setNodeType("basic_block")
                         .putAttributes("label", bb.label != null ? bb.label : "")
-                        .putAttributes("function", func.signature)
-                        .build());
+                        .putAttributes("function", func.signature);
+                for (Map.Entry<String, String> attr : bb.attributes.entrySet()) {
+                    bbNode.putAttributes(attr.getKey(), attr.getValue());
+                }
+                nodes.add(bbNode.build());
 
-                for (InstructionInfo instr : bb.instructions) {
+                for (CfgDataStructures.InstructionInfo instr : bb.instructions) {
                     com.aunic.Node.Builder instrNode = com.aunic.Node.newBuilder()
-                            .setId(instr.id)
+                            .setId(String.valueOf(instr.id))
                             .setNodeType("instruction")
                             .putAttributes("kind", instr.kind != null ? instr.kind : "")
-                            .putAttributes("text", instr.text != null ? instr.text : "");
+                            .putAttributes("text", instr.text != null ? instr.text : "")
+                            .putAttributes("function", func.signature);
                     if (instr.hasLocation) {
                         instrNode.putAttributes("start_line", String.valueOf(instr.start.line));
                         instrNode.putAttributes("start_column", String.valueOf(instr.start.column));
                         instrNode.putAttributes("end_line", String.valueOf(instr.end.line));
                         instrNode.putAttributes("end_column", String.valueOf(instr.end.column));
                     }
+                    if (!instr.callTarget.isEmpty()) {
+                        instrNode.putAttributes("call_target", instr.callTarget);
+                    }
+                    if (!instr.newType.isEmpty()) {
+                        instrNode.putAttributes("new_type", instr.newType);
+                    }
+                    if (!instr.assignedVar.isEmpty()) {
+                        instrNode.putAttributes("assigned_var", instr.assignedVar);
+                    }
+                    for (Map.Entry<String, String> attr : instr.attributes.entrySet()) {
+                        instrNode.putAttributes(attr.getKey(), attr.getValue());
+                    }
                     nodes.add(instrNode.build());
                 }
             }
+
+            for (CfgDataStructures.VarInfo var : func.localVars) {
+                long varId = nextGlobalId++;
+                com.aunic.Node.Builder varNode = com.aunic.Node.newBuilder()
+                        .setId(String.valueOf(varId))
+                        .setNodeType("variable")
+                        .putAttributes("name", var.name)
+                        .putAttributes("type", var.type)
+                        .putAttributes("function", func.signature);
+                if (var.startLine >= 0) {
+                    varNode.putAttributes("start_line", String.valueOf(var.startLine));
+                    varNode.putAttributes("start_column", String.valueOf(var.startColumn));
+                    varNode.putAttributes("end_line", String.valueOf(var.endLine));
+                    varNode.putAttributes("end_column", String.valueOf(var.endColumn));
+                }
+                nodes.add(varNode.build());
+            }
+
+            for (String[] heap : func.heapObjects) {
+                com.aunic.Node.Builder heapNode = com.aunic.Node.newBuilder()
+                        .setId(heap[0])
+                        .setNodeType("heap_object")
+                        .putAttributes("type", heap[1])
+                        .putAttributes("function", func.signature);
+                if (!heap[2].equals("-1")) {
+                    heapNode.putAttributes("line", heap[2]);
+                    heapNode.putAttributes("column", heap[3]);
+                }
+                nodes.add(heapNode.build());
+            }
         }
 
-        // Edges
-        for (FunctionCfgInfo func : functions) {
-            String cfgEntryId = func.signature + "__cfg_entry";
+        nextGlobalId = 1000000;
+
+        for (CfgDataStructures.FunctionCfgInfo func : functions) {
+            long cfgEntryId = nextGlobalId++;
 
             edges.add(Edge.newBuilder()
-                    .setFrom(func.signature).setTo(cfgEntryId)
+                    .setFrom(func.signature).setTo(String.valueOf(cfgEntryId))
                     .setRelation("contains").setConfidence("accurate")
                     .build());
 
             for (int pi = 0; pi < func.parameters.size(); pi++) {
+                long paramId = nextGlobalId++;
                 edges.add(Edge.newBuilder()
                         .setFrom(func.signature)
-                        .setTo(func.signature + "#" + pi + ":" + func.parameters.get(pi)[1])
+                        .setTo(String.valueOf(paramId))
                         .setRelation("parameter_to").setConfidence("accurate")
                         .build());
             }
 
-            for (BasicBlockInfo bb : func.blocks) {
+            for (CfgDataStructures.VarInfo var : func.localVars) {
+                long varId = nextGlobalId++;
+                if (var.definingInstrId != 0) {
+                    edges.add(Edge.newBuilder()
+                            .setFrom(String.valueOf(varId)).setTo(String.valueOf(var.definingInstrId))
+                            .setRelation("defined_at").setConfidence("accurate")
+                            .build());
+                }
+            }
+
+            java.util.Set<String> knownVars = new java.util.HashSet<>();
+            for (CfgDataStructures.VarInfo var : func.localVars) knownVars.add(var.name);
+            for (String[] param : func.parameters) knownVars.add(param[0]);
+
+            for (CfgDataStructures.BasicBlockInfo bb : func.blocks) {
                 edges.add(Edge.newBuilder()
-                        .setFrom(cfgEntryId).setTo(bb.id)
+                        .setFrom(String.valueOf(cfgEntryId)).setTo(String.valueOf(bb.id))
                         .setRelation("contains").setConfidence("accurate")
                         .build());
 
-                for (InstructionInfo instr : bb.instructions) {
+                for (int idx = 0; idx < bb.instructions.size(); idx++) {
+                    CfgDataStructures.InstructionInfo instr = bb.instructions.get(idx);
                     edges.add(Edge.newBuilder()
-                            .setFrom(bb.id).setTo(instr.id)
+                            .setFrom(String.valueOf(bb.id)).setTo(String.valueOf(instr.id))
                             .setRelation("contains").setConfidence("accurate")
                             .build());
 
-                    if ("call".equals(instr.kind)) {
+                    if ("call".equals(instr.kind) && !instr.callTarget.isEmpty()) {
                         edges.add(Edge.newBuilder()
-                                .setFrom(instr.id).setTo(instr.text)
+                                .setFrom(String.valueOf(instr.id)).setTo(instr.callTarget)
                                 .setRelation("calls").setConfidence("may")
                                 .build());
+
+                        for (int ai = 0; ai < instr.callArgs.size(); ai++) {
+                            String argText = instr.callArgs.get(ai).trim();
+                            if (CfgUtils.isSimpleIdentifier(argText)) {
+                                edges.add(Edge.newBuilder()
+                                        .setFrom(String.valueOf(instr.id)).setTo(instr.callTarget)
+                                        .setRelation("argument_to").setConfidence("may")
+                                        .putAttributes("arg_index", String.valueOf(ai))
+                                        .putAttributes("arg_name", argText)
+                                        .build());
+                            }
+                        }
+                    }
+
+                    if ("new".equals(instr.kind) && !instr.newType.isEmpty()) {
+                        edges.add(Edge.newBuilder()
+                                .setFrom(String.valueOf(instr.id)).setTo(String.valueOf(instr.id))
+                                .setRelation("points_to").setConfidence("accurate")
+                                .build());
+                    }
+
+                    if ("assign".equals(instr.kind) && !instr.assignedVar.isEmpty()) {
+                        edges.add(Edge.newBuilder()
+                                .setFrom(String.valueOf(instr.id)).setTo(String.valueOf(instr.id))
+                                .setRelation("assigns").setConfidence("accurate")
+                                .build());
+
+                        if (instr.text != null && instr.text.contains("(") && instr.text.contains(")")) {
+                            for (int pi = idx - 1; pi >= 0; pi--) {
+                                CfgDataStructures.InstructionInfo prev = bb.instructions.get(pi);
+                                if ("call".equals(prev.kind) && !prev.callTarget.isEmpty()) {
+                                    edges.add(Edge.newBuilder()
+                                            .setFrom(prev.callTarget).setTo(String.valueOf(instr.id))
+                                            .setRelation("returns_to").setConfidence("may")
+                                            .build());
+                                    break;
+                                }
+                            }
+                        }
+
+                        Long assocNewId = CfgDataStructures.newInstrForAssign.get(instr.id);
+                        if (assocNewId != null) {
+                            edges.add(Edge.newBuilder()
+                                    .setFrom(String.valueOf(instr.id)).setTo(String.valueOf(assocNewId))
+                                    .setRelation("bridge").setConfidence("accurate")
+                                    .build());
+                        }
+                    }
+
+                    java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+                    for (String usedName : instr.usedVars) {
+                        if (knownVars.contains(usedName) && seen.add(usedName)) {
+                            edges.add(Edge.newBuilder()
+                                    .setFrom(String.valueOf(instr.id)).setTo(String.valueOf(instr.id))
+                                    .setRelation("use").setConfidence("accurate")
+                                    .putAttributes("var_name", usedName)
+                                    .build());
+                        }
                     }
                 }
 
                 if ("jump".equals(bb.terminatorType)) {
                     edges.add(Edge.newBuilder()
-                            .setFrom(bb.id).setTo(bb.terminatorJumpTarget)
+                            .setFrom(String.valueOf(bb.id)).setTo(String.valueOf(bb.terminatorJumpTarget))
                             .setRelation("control_flow").setConfidence("accurate")
                             .putAttributes("branch", "unconditional")
                             .build());
                 } else if ("branch".equals(bb.terminatorType)) {
                     edges.add(Edge.newBuilder()
-                            .setFrom(bb.id).setTo(bb.terminatorTrueBB)
+                            .setFrom(String.valueOf(bb.id)).setTo(String.valueOf(bb.terminatorTrueBB))
                             .setRelation("control_flow").setConfidence("accurate")
                             .putAttributes("branch", "true")
                             .putAttributes("condition", bb.terminatorCondition != null ? bb.terminatorCondition : "")
                             .build());
                     edges.add(Edge.newBuilder()
-                            .setFrom(bb.id).setTo(bb.terminatorFalseBB)
+                            .setFrom(String.valueOf(bb.id)).setTo(String.valueOf(bb.terminatorFalseBB))
                             .setRelation("control_flow").setConfidence("accurate")
                             .putAttributes("branch", "false")
                             .putAttributes("condition", bb.terminatorCondition != null ? bb.terminatorCondition : "")
@@ -482,7 +490,6 @@ public class JavaCfgWorker {
             }
         }
 
-        // Send the graph fragment
         WorkerMessage fragmentMsg = WorkerMessage.newBuilder()
                 .setWorkerId("java-cfg-worker")
                 .setFragment(GraphFragment.newBuilder()
@@ -493,7 +500,6 @@ public class JavaCfgWorker {
                 .build();
         requestObserver.onNext(fragmentMsg);
 
-        // Send TaskCompleted
         WorkerMessage completedMsg = WorkerMessage.newBuilder()
                 .setWorkerId("java-cfg-worker")
                 .setCompleted(TaskCompleted.newBuilder()
@@ -504,406 +510,10 @@ public class JavaCfgWorker {
                 .build();
         requestObserver.onNext(completedMsg);
 
-        // Close the stream
         requestObserver.onCompleted();
 
-        // Wait for server to acknowledge
         finishLatch.await(5, java.util.concurrent.TimeUnit.SECONDS);
         channel.shutdown();
-    }
-
-    private static void extractMethodCalls(MethodDeclaration method, List<String> calls, String fullClassName, ClassOrInterfaceDeclaration cls) {
-        java.util.Map<String, String> localMethods = new java.util.LinkedHashMap<>();
-        cls.findAll(MethodDeclaration.class).forEach(m -> {
-            StringBuilder params = new StringBuilder();
-            for (int i = 0; i < m.getParameters().size(); i++) {
-                if (i > 0) params.append(",");
-                params.append(m.getParameters().get(i).getType().asString());
-            }
-            String sig = fullClassName + "." + m.getNameAsString() + "(" + params + "):" + m.getType().asString();
-            localMethods.put(m.getNameAsString(), sig);
-        });
-
-        method.findAll(MethodCallExpr.class).forEach(call -> {
-            String callName = call.getNameAsString();
-            if (localMethods.containsKey(callName)) {
-                calls.add(localMethods.get(callName));
-            } else {
-                StringBuilder sb = new StringBuilder();
-                sb.append(callName).append("(");
-                for (int i = 0; i < call.getArguments().size(); i++) {
-                    if (i > 0) sb.append(",");
-                    sb.append("?");
-                }
-                sb.append(")");
-                calls.add(sb.toString());
-            }
-        });
-    }
-
-    private static void extractAnnotations(MethodDeclaration method, FunctionCfgInfo info) {
-        method.getAnnotations().forEach(annotation -> {
-            AnnotationInfo annInfo = new AnnotationInfo(annotation.getNameAsString());
-
-            if (annotation.isNormalAnnotationExpr()) {
-                NormalAnnotationExpr normalAnn = annotation.asNormalAnnotationExpr();
-                normalAnn.getPairs().forEach(pair -> {
-                    annInfo.attributes.put(pair.getNameAsString(), pair.getValue().toString());
-                });
-            } else if (annotation.isSingleMemberAnnotationExpr()) {
-                SingleMemberAnnotationExpr singleAnn = annotation.asSingleMemberAnnotationExpr();
-                annInfo.attributes.put("value", singleAnn.getMemberValue().toString());
-            }
-
-            info.annotations.add(annInfo);
-        });
-    }
-
-    private static void buildCfg(MethodDeclaration method, FunctionCfgInfo info) {
-        CfgBuilder builder = new CfgBuilder(info.signature);
-
-        builder.startBB("entry");
-        info.entryBB = builder.currentBB().id;
-
-        if (method.getBody().isPresent()) {
-            processBlock(method.getBody().get(), builder, info);
-        }
-
-        info.blocks = builder.finish();
-    }
-
-    private static void processBlock(BlockStmt block, CfgBuilder builder, FunctionCfgInfo info) {
-        for (Statement stmt : block.getStatements()) {
-            processStatement(stmt, builder, info);
-        }
-    }
-
-    private static void processStatement(Statement stmt, CfgBuilder builder, FunctionCfgInfo info) {
-        if (stmt.isExpressionStmt()) {
-            processExpressionStmt(stmt.asExpressionStmt(), builder, info);
-        } else if (stmt.isReturnStmt()) {
-            processReturnStmt(stmt.asReturnStmt(), builder, info);
-        } else if (stmt.isIfStmt()) {
-            processIfStmt(stmt.asIfStmt(), builder, info);
-        } else if (stmt.isForStmt()) {
-            processForStmt(stmt.asForStmt(), builder, info);
-        } else if (stmt.isWhileStmt()) {
-            processWhileStmt(stmt.asWhileStmt(), builder, info);
-        } else if (stmt.isDoStmt()) {
-            processDoStmt(stmt.asDoStmt(), builder, info);
-        } else if (stmt.isForEachStmt()) {
-            processForeachStmt(stmt.asForEachStmt(), builder, info);
-        } else if (stmt.isBlockStmt()) {
-            processBlock(stmt.asBlockStmt(), builder, info);
-        } else if (stmt.isBreakStmt()) {
-            builder.setTerminatorUnreachable();
-            builder.startBB("after_break");
-        } else if (stmt.isContinueStmt()) {
-            builder.setTerminatorUnreachable();
-            builder.startBB("after_continue");
-        } else if (stmt.isTryStmt()) {
-            processBlock(stmt.asTryStmt().getTryBlock(), builder, info);
-        } else if (stmt.isSwitchStmt()) {
-            processSwitchStmt(stmt.asSwitchStmt(), builder, info);
-        } else if (stmt.isEmptyStmt()) {
-        } else {
-            String text = stmt.toString().trim();
-            if (text.length() > 200) text = text.substring(0, 200);
-            builder.addInstruction("other", text, stmt);
-        }
-    }
-
-    private static void extractNestedCalls(Expression expr, CfgBuilder builder, FunctionCfgInfo info) {
-        expr.findAll(MethodCallExpr.class).forEach(call -> {
-            String target = call.getNameAsString();
-            if (info.localMethodSigs.containsKey(target)) {
-                target = info.localMethodSigs.get(target);
-            }
-            builder.addInstruction("call", target, call);
-        });
-    }
-
-    private static void processExpressionStmt(ExpressionStmt stmt, CfgBuilder builder, FunctionCfgInfo info) {
-        Expression expr = stmt.getExpression();
-
-        if (expr.isMethodCallExpr()) {
-            MethodCallExpr call = expr.asMethodCallExpr();
-            call.getArguments().forEach(arg -> extractNestedCalls(arg, builder, info));
-            String target = call.getNameAsString();
-            if (info.localMethodSigs.containsKey(target)) {
-                target = info.localMethodSigs.get(target);
-            }
-            builder.addInstruction("call", target, call);
-        } else if (expr.isAssignExpr()) {
-            AssignExpr assign = expr.asAssignExpr();
-            extractNestedCalls(assign.getValue(), builder, info);
-            String text = stmt.toString().trim();
-            if (text.length() > 200) text = text.substring(0, 200);
-            builder.addInstruction("assign", text, stmt);
-        } else if (expr.isVariableDeclarationExpr()) {
-            processVarDecl(expr.asVariableDeclarationExpr(), builder, info);
-        } else {
-            extractNestedCalls(expr, builder, info);
-            String text = stmt.toString().trim();
-            if (text.length() > 200) text = text.substring(0, 200);
-            builder.addInstruction("other", text, stmt);
-        }
-    }
-
-    private static void processVarDecl(VariableDeclarationExpr decl, CfgBuilder builder, FunctionCfgInfo info) {
-        decl.getVariables().forEach(var -> {
-            if (var.getInitializer().isPresent()) {
-                extractNestedCalls(var.getInitializer().get(), builder, info);
-            }
-        });
-        String text = decl.toString().trim();
-        if (text.length() > 200) text = text.substring(0, 200);
-        builder.addInstruction("assign", text, decl);
-    }
-
-    private static void processReturnStmt(ReturnStmt stmt, CfgBuilder builder, FunctionCfgInfo info) {
-        if (stmt.getExpression().isPresent()) {
-            extractNestedCalls(stmt.getExpression().get(), builder, info);
-        }
-        String text = stmt.toString().trim();
-        builder.addInstruction("return", text, stmt);
-        builder.setTerminatorReturn();
-        builder.startBB("after_return");
-    }
-
-    private static void processIfStmt(IfStmt ifStmt, CfgBuilder builder, FunctionCfgInfo info) {
-        Expression condition = ifStmt.getCondition();
-        extractNestedCalls(condition, builder, info);
-
-        String condText = condition.toString().trim();
-        if (condText.length() > 200) condText = condText.substring(0, 200);
-        builder.addInstruction("condition", condText, condition);
-
-        String thenBBId = builder.nextBBId("if_then");
-        String mergeBBId = builder.nextBBId("if_merge");
-
-        boolean hasElse = ifStmt.getElseStmt().isPresent();
-        String elseBBId = hasElse ? builder.nextBBId("if_else") : mergeBBId;
-
-        builder.setTerminatorBranch(condText, thenBBId, elseBBId);
-
-        builder.startBB("if_then");
-        builder.currentBB().id = thenBBId;
-
-        Statement thenBody = ifStmt.getThenStmt();
-        if (thenBody.isBlockStmt()) {
-            processBlock(thenBody.asBlockStmt(), builder, info);
-        } else {
-            processStatement(thenBody, builder, info);
-        }
-
-        if (builder.currentBB().terminatorType.isEmpty()) {
-            builder.setTerminatorJump(mergeBBId);
-        }
-        builder.startBB("if_then_end");
-
-        if (hasElse) {
-            builder.currentBB().id = elseBBId;
-            Statement elseBody = ifStmt.getElseStmt().get();
-            if (elseBody.isBlockStmt()) {
-                processBlock(elseBody.asBlockStmt(), builder, info);
-            } else {
-                processStatement(elseBody, builder, info);
-            }
-            if (builder.currentBB().terminatorType.isEmpty()) {
-                builder.setTerminatorJump(mergeBBId);
-            }
-            builder.startBB("if_else_end");
-        }
-
-        builder.currentBB().id = mergeBBId;
-    }
-
-    private static void processForStmt(ForStmt forStmt, CfgBuilder builder, FunctionCfgInfo info) {
-        if (!forStmt.getInitialization().isEmpty()) {
-            forStmt.getInitialization().forEach(init -> {
-                if (init.isVariableDeclarationExpr()) {
-                    processVarDecl(init.asVariableDeclarationExpr(), builder, info);
-                } else if (init.isAssignExpr()) {
-                    extractNestedCalls(init.asAssignExpr().getValue(), builder, info);
-                    String text = init.toString().trim();
-                    builder.addInstruction("assign", text, init);
-                }
-            });
-        }
-
-        String headerBBId = builder.nextBBId("for_header");
-        String bodyBBId = builder.nextBBId("for_body");
-        String updateBBId = builder.nextBBId("for_update");
-        String exitBBId = builder.nextBBId("for_exit");
-
-        builder.setTerminatorJump(headerBBId);
-
-        builder.startBB("for_header");
-        builder.currentBB().id = headerBBId;
-
-        if (forStmt.getCompare().isPresent()) {
-            Expression cond = forStmt.getCompare().get();
-            extractNestedCalls(cond, builder, info);
-            String condText = cond.toString().trim();
-            builder.addInstruction("condition", condText, cond);
-            builder.setTerminatorBranch(condText, bodyBBId, exitBBId);
-        } else {
-            builder.setTerminatorJump(bodyBBId);
-        }
-
-        builder.startBB("for_body");
-        builder.currentBB().id = bodyBBId;
-
-        Statement body = forStmt.getBody();
-        if (body.isBlockStmt()) {
-            processBlock(body.asBlockStmt(), builder, info);
-        } else {
-            processStatement(body, builder, info);
-        }
-
-        if (builder.currentBB().terminatorType.isEmpty()) {
-            builder.setTerminatorJump(updateBBId);
-        }
-
-        builder.startBB("for_update");
-        builder.currentBB().id = updateBBId;
-
-        if (!forStmt.getUpdate().isEmpty()) {
-            forStmt.getUpdate().forEach(upd -> {
-                String text = upd.toString().trim();
-                builder.addInstruction("other", text, upd);
-            });
-        }
-
-        builder.setTerminatorJump(headerBBId);
-
-        builder.startBB("for_exit");
-        builder.currentBB().id = exitBBId;
-    }
-
-    private static void processWhileStmt(WhileStmt whileStmt, CfgBuilder builder, FunctionCfgInfo info) {
-        String headerBBId = builder.nextBBId("while_header");
-        String bodyBBId = builder.nextBBId("while_body");
-        String exitBBId = builder.nextBBId("while_exit");
-
-        builder.setTerminatorJump(headerBBId);
-
-        builder.startBB("while_header");
-        builder.currentBB().id = headerBBId;
-
-        Expression cond = whileStmt.getCondition();
-        extractNestedCalls(cond, builder, info);
-        String condText = cond.toString().trim();
-        builder.addInstruction("condition", condText, cond);
-        builder.setTerminatorBranch(condText, bodyBBId, exitBBId);
-
-        builder.startBB("while_body");
-        builder.currentBB().id = bodyBBId;
-
-        Statement body = whileStmt.getBody();
-        if (body.isBlockStmt()) {
-            processBlock(body.asBlockStmt(), builder, info);
-        } else {
-            processStatement(body, builder, info);
-        }
-
-        if (builder.currentBB().terminatorType.isEmpty()) {
-            builder.setTerminatorJump(headerBBId);
-        }
-
-        builder.startBB("while_exit");
-        builder.currentBB().id = exitBBId;
-    }
-
-    private static void processDoStmt(DoStmt doStmt, CfgBuilder builder, FunctionCfgInfo info) {
-        String bodyBBId = builder.nextBBId("do_body");
-        String condBBId = builder.nextBBId("do_cond");
-        String exitBBId = builder.nextBBId("do_exit");
-
-        builder.setTerminatorJump(bodyBBId);
-
-        builder.startBB("do_body");
-        builder.currentBB().id = bodyBBId;
-
-        Statement body = doStmt.getBody();
-        if (body.isBlockStmt()) {
-            processBlock(body.asBlockStmt(), builder, info);
-        } else {
-            processStatement(body, builder, info);
-        }
-
-        if (builder.currentBB().terminatorType.isEmpty()) {
-            builder.setTerminatorJump(condBBId);
-        }
-
-        builder.startBB("do_cond");
-        builder.currentBB().id = condBBId;
-
-        Expression cond = doStmt.getCondition();
-        extractNestedCalls(cond, builder, info);
-        String condText = cond.toString().trim();
-        builder.addInstruction("condition", condText, cond);
-        builder.setTerminatorBranch(condText, bodyBBId, exitBBId);
-
-        builder.startBB("do_exit");
-        builder.currentBB().id = exitBBId;
-    }
-
-    private static void processForeachStmt(ForEachStmt foreachStmt, CfgBuilder builder, FunctionCfgInfo info) {
-        String headerBBId = builder.nextBBId("foreach_header");
-        String bodyBBId = builder.nextBBId("foreach_body");
-        String exitBBId = builder.nextBBId("foreach_exit");
-
-        String varText = foreachStmt.getVariable().toString().trim();
-        builder.addInstruction("assign", varText, foreachStmt.getVariable());
-
-        builder.setTerminatorJump(headerBBId);
-
-        builder.startBB("foreach_header");
-        builder.currentBB().id = headerBBId;
-        builder.addInstruction("condition", "hasNext()", foreachStmt.getIterable());
-        builder.setTerminatorBranch("hasNext()", bodyBBId, exitBBId);
-
-        builder.startBB("foreach_body");
-        builder.currentBB().id = bodyBBId;
-
-        Statement body = foreachStmt.getBody();
-        if (body.isBlockStmt()) {
-            processBlock(body.asBlockStmt(), builder, info);
-        } else {
-            processStatement(body, builder, info);
-        }
-
-        if (builder.currentBB().terminatorType.isEmpty()) {
-            builder.setTerminatorJump(headerBBId);
-        }
-
-        builder.startBB("foreach_exit");
-        builder.currentBB().id = exitBBId;
-    }
-
-    private static void processSwitchStmt(SwitchStmt switchStmt, CfgBuilder builder, FunctionCfgInfo info) {
-        Expression selector = switchStmt.getSelector();
-        extractNestedCalls(selector, builder, info);
-        String selectorText = selector.toString().trim();
-        builder.addInstruction("condition", selectorText, selector);
-
-        for (SwitchEntry entry : switchStmt.getEntries()) {
-            String caseBBId = builder.nextBBId("switch_case");
-            builder.setTerminatorJump(caseBBId);
-
-            builder.startBB("switch_case");
-            builder.currentBB().id = caseBBId;
-
-            for (Statement s : entry.getStatements()) {
-                processStatement(s, builder, info);
-            }
-        }
-
-        String exitBBId = builder.nextBBId("switch_exit");
-        builder.startBB("switch_exit");
-        builder.currentBB().id = exitBBId;
     }
 
     private static String escapeJson(String s) {
@@ -922,13 +532,18 @@ public class JavaCfgWorker {
         return r.toString();
     }
 
-    private static String outputJson(List<FunctionCfgInfo> functions) {
+    private static String outputJson(List<CfgDataStructures.FunctionCfgInfo> functions) {
         StringBuilder ss = new StringBuilder();
         ss.append("{\"nodes\":[");
 
         boolean firstNode = true;
+        // TODO: nextGlobalId - 当前使用硬编码大数值避免ID冲突，长期方案应改为：
+        // 1. 外部工具不直接分配数字ID，而是发送字符串名称（函数签名等）
+        // 2. 由 orchestrator 的 node_name_to_id map 统一处理ID分配
+        // 3. CFG内部节点（BB、instruction）使用工具前缀命名空间或由orchestrator分配
+        long nextGlobalId = 1000000;
 
-        for (FunctionCfgInfo func : functions) {
+        for (CfgDataStructures.FunctionCfgInfo func : functions) {
             if (!firstNode) ss.append(",");
             firstNode = false;
             ss.append("{\"id\":\"").append(escapeJson(func.signature)).append("\"");
@@ -941,6 +556,15 @@ public class JavaCfgWorker {
             ss.append(",\"source_file\":\"").append(escapeJson(func.sourceFile)).append("\"");
             if (func.startLine >= 0) {
                 ss.append(",\"start_line\":").append(func.startLine);
+                ss.append(",\"start_column\":").append(func.startColumn);
+                ss.append(",\"end_line\":").append(func.endLine);
+                ss.append(",\"end_column\":").append(func.endColumn);
+            }
+            if (func.nameStartLine >= 0) {
+                ss.append(",\"name_start_line\":").append(func.nameStartLine);
+                ss.append(",\"name_start_column\":").append(func.nameStartColumn);
+                ss.append(",\"name_end_line\":").append(func.nameEndLine);
+                ss.append(",\"name_end_column\":").append(func.nameEndColumn);
             }
             if (func.isNative) {
                 ss.append(",\"is_native\":true");
@@ -949,7 +573,7 @@ public class JavaCfgWorker {
             if (!func.annotations.isEmpty()) {
                 ss.append(",\"annotations\":[");
                 boolean firstAnn = true;
-                for (AnnotationInfo ann : func.annotations) {
+                for (CfgDataStructures.AnnotationInfo ann : func.annotations) {
                     if (!firstAnn) ss.append(",");
                     firstAnn = false;
                     ss.append("{\"name\":\"").append(escapeJson(ann.name)).append("\"");
@@ -971,136 +595,198 @@ public class JavaCfgWorker {
             ss.append("}");
 
             for (int pi = 0; pi < func.parameters.size(); pi++) {
-                ss.append(",{\"id\":\"").append(escapeJson(func.signature + "#" + pi + ":" + func.parameters.get(pi)[1])).append("\"");
+                long paramId = nextGlobalId++;
+                ss.append(",{\"id\":\"").append(paramId).append("\"");
                 ss.append(",\"type\":\"parameter\"");
                 ss.append(",\"name\":\"").append(escapeJson(func.parameters.get(pi)[0])).append("\"");
+                ss.append(",\"function\":\"").append(escapeJson(func.signature)).append("\"");
                 ss.append("}");
             }
 
-            String cfgEntryId = func.signature + "__cfg_entry";
-            ss.append(",{\"id\":\"").append(escapeJson(cfgEntryId)).append("\"");
+            long cfgEntryId = nextGlobalId++;
+            ss.append(",{\"id\":\"").append(cfgEntryId).append("\"");
             ss.append(",\"type\":\"cfg_entry\"");
             ss.append(",\"function\":\"").append(escapeJson(func.signature)).append("\"");
-            ss.append(",\"entry_bb\":\"").append(escapeJson(func.entryBB)).append("\"");
+            ss.append(",\"entry_bb\":\"").append(func.entryBB).append("\"");
             ss.append("}");
 
-            for (BasicBlockInfo bb : func.blocks) {
-                ss.append(",{\"id\":\"").append(escapeJson(bb.id)).append("\"");
+            for (CfgDataStructures.BasicBlockInfo bb : func.blocks) {
+                ss.append(",{\"id\":\"").append(bb.id).append("\"");
                 ss.append(",\"type\":\"basic_block\"");
                 ss.append(",\"label\":\"").append(escapeJson(bb.label)).append("\"");
                 ss.append(",\"function\":\"").append(escapeJson(func.signature)).append("\"");
                 ss.append("}");
 
-                for (InstructionInfo instr : bb.instructions) {
-                    ss.append(",{\"id\":\"").append(escapeJson(instr.id)).append("\"");
+                for (CfgDataStructures.InstructionInfo instr : bb.instructions) {
+                    ss.append(",{\"id\":\"").append(instr.id).append("\"");
                     ss.append(",\"type\":\"instruction\"");
                     ss.append(",\"kind\":\"").append(escapeJson(instr.kind)).append("\"");
                     ss.append(",\"text\":\"").append(escapeJson(instr.text)).append("\"");
+                    ss.append(",\"function\":\"").append(escapeJson(func.signature)).append("\"");
                     if (instr.hasLocation) {
                         ss.append(",\"start_line\":").append(instr.start.line);
                         ss.append(",\"start_column\":").append(instr.start.column);
                         ss.append(",\"end_line\":").append(instr.end.line);
                         ss.append(",\"end_column\":").append(instr.end.column);
                     }
+                    if (!instr.callTarget.isEmpty()) {
+                        ss.append(",\"call_target\":\"").append(escapeJson(instr.callTarget)).append("\"");
+                    }
+                    if (!instr.newType.isEmpty()) {
+                        ss.append(",\"new_type\":\"").append(escapeJson(instr.newType)).append("\"");
+                    }
+                    if (!instr.assignedVar.isEmpty()) {
+                        ss.append(",\"assigned_var\":\"").append(escapeJson(instr.assignedVar)).append("\"");
+                    }
                     ss.append("}");
                 }
+            }
+
+            for (CfgDataStructures.VarInfo var : func.localVars) {
+                long varId = nextGlobalId++;
+                ss.append(",{\"id\":\"").append(varId).append("\"");
+                ss.append(",\"type\":\"variable\"");
+                ss.append(",\"name\":\"").append(escapeJson(var.name)).append("\"");
+                ss.append(",\"var_type\":\"").append(escapeJson(var.type)).append("\"");
+                ss.append(",\"function\":\"").append(escapeJson(func.signature)).append("\"");
+                if (var.startLine >= 0) {
+                    ss.append(",\"start_line\":").append(var.startLine);
+                    ss.append(",\"start_column\":").append(var.startColumn);
+                    ss.append(",\"end_line\":").append(var.endLine);
+                    ss.append(",\"end_column\":").append(var.endColumn);
+                }
+                ss.append("}");
+            }
+
+            for (String[] heap : func.heapObjects) {
+                ss.append(",{\"id\":\"").append(escapeJson(heap[0])).append("\"");
+                ss.append(",\"type\":\"heap_object\"");
+                ss.append(",\"heap_type\":\"").append(escapeJson(heap[1])).append("\"");
+                ss.append(",\"function\":\"").append(escapeJson(func.signature)).append("\"");
+                if (!heap[2].equals("-1")) {
+                    ss.append(",\"line\":").append(heap[2]);
+                    ss.append(",\"column\":").append(heap[3]);
+                }
+                ss.append("}");
             }
         }
 
         ss.append("],\"edges\":[");
 
-        boolean firstEdge = true;
+        boolean[] firstEdge = {true};
+        java.util.function.BiConsumer<String, String> edgeStart = (from, to) -> {
+            if (!firstEdge[0]) ss.append(",");
+            firstEdge[0] = false;
+            ss.append("{\"from\":\"").append(escapeJson(from)).append("\"");
+            ss.append(",\"to\":\"").append(escapeJson(to)).append("\"");
+        };
 
-        for (FunctionCfgInfo func : functions) {
-            String cfgEntryId = func.signature + "__cfg_entry";
+        nextGlobalId = 1000000;
 
-            if (!firstEdge) ss.append(",");
-            firstEdge = false;
-            ss.append("{\"from\":\"").append(escapeJson(func.signature)).append("\"");
-            ss.append(",\"to\":\"").append(escapeJson(cfgEntryId)).append("\"");
-            ss.append(",\"relation\":\"contains\"");
-            ss.append(",\"confidence\":\"accurate\"");
-            ss.append("}");
+        for (CfgDataStructures.FunctionCfgInfo func : functions) {
+            long cfgEntryId = nextGlobalId++;
+
+            edgeStart.accept(func.signature, String.valueOf(cfgEntryId));
+            ss.append(",\"relation\":\"contains\",\"confidence\":\"accurate\"}");
 
             for (int pi = 0; pi < func.parameters.size(); pi++) {
-                if (!firstEdge) ss.append(",");
-                firstEdge = false;
-                ss.append("{\"from\":\"").append(escapeJson(func.signature)).append("\"");
-                ss.append(",\"to\":\"").append(escapeJson(func.signature + "#" + pi + ":" + func.parameters.get(pi)[1])).append("\"");
-                ss.append(",\"relation\":\"parameter_to\"");
-                ss.append(",\"confidence\":\"accurate\"");
-                ss.append("}");
+                long paramId = nextGlobalId++;
+                edgeStart.accept(func.signature, String.valueOf(paramId));
+                ss.append(",\"relation\":\"parameter_to\",\"confidence\":\"accurate\"}");
             }
 
-            for (BasicBlockInfo bb : func.blocks) {
-                if (!firstEdge) ss.append(",");
-                firstEdge = false;
-                ss.append("{\"from\":\"").append(escapeJson(cfgEntryId)).append("\"");
-                ss.append(",\"to\":\"").append(escapeJson(bb.id)).append("\"");
-                ss.append(",\"relation\":\"contains\"");
-                ss.append(",\"confidence\":\"accurate\"");
-                ss.append("}");
+            for (CfgDataStructures.VarInfo var : func.localVars) {
+                long varId = nextGlobalId++;
+                if (var.definingInstrId != 0) {
+                    edgeStart.accept(String.valueOf(varId), String.valueOf(var.definingInstrId));
+                    ss.append(",\"relation\":\"defined_at\",\"confidence\":\"accurate\"}");
+                }
+            }
 
-                for (InstructionInfo instr : bb.instructions) {
-                    if (!firstEdge) ss.append(",");
-                    firstEdge = false;
-                    ss.append("{\"from\":\"").append(escapeJson(bb.id)).append("\"");
-                    ss.append(",\"to\":\"").append(escapeJson(instr.id)).append("\"");
-                    ss.append(",\"relation\":\"contains\"");
-                    ss.append(",\"confidence\":\"accurate\"");
-                    ss.append("}");
+            java.util.Set<String> knownVars = new java.util.HashSet<>();
+            for (CfgDataStructures.VarInfo var : func.localVars) knownVars.add(var.name);
+            for (String[] param : func.parameters) knownVars.add(param[0]);
 
-                    if ("call".equals(instr.kind)) {
-                        if (!firstEdge) ss.append(",");
-                        firstEdge = false;
-                        ss.append("{\"from\":\"").append(escapeJson(instr.id)).append("\"");
-                        ss.append(",\"to\":\"").append(escapeJson(instr.text)).append("\"");
-                        ss.append(",\"relation\":\"calls\"");
-                        ss.append(",\"confidence\":\"may\"");
-                        ss.append("}");
+            for (CfgDataStructures.BasicBlockInfo bb : func.blocks) {
+                edgeStart.accept(String.valueOf(cfgEntryId), String.valueOf(bb.id));
+                ss.append(",\"relation\":\"contains\",\"confidence\":\"accurate\"}");
+
+                for (int idx = 0; idx < bb.instructions.size(); idx++) {
+                    CfgDataStructures.InstructionInfo instr = bb.instructions.get(idx);
+
+                    edgeStart.accept(String.valueOf(bb.id), String.valueOf(instr.id));
+                    ss.append(",\"relation\":\"contains\",\"confidence\":\"accurate\"}");
+
+                    if ("call".equals(instr.kind) && !instr.callTarget.isEmpty()) {
+                        edgeStart.accept(String.valueOf(instr.id), instr.callTarget);
+                        ss.append(",\"relation\":\"calls\",\"confidence\":\"may\"}");
+
+                        for (int ai = 0; ai < instr.callArgs.size(); ai++) {
+                            String argText = instr.callArgs.get(ai).trim();
+                            if (CfgUtils.isSimpleIdentifier(argText)) {
+                                edgeStart.accept(String.valueOf(instr.id), instr.callTarget);
+                                ss.append(",\"relation\":\"argument_to\",\"confidence\":\"may\"");
+                                ss.append(",\"arg_index\":").append(ai);
+                                ss.append(",\"arg_name\":\"").append(escapeJson(argText)).append("\"}");
+                            }
+                        }
+                    }
+
+                    if ("new".equals(instr.kind) && !instr.newType.isEmpty()) {
+                        edgeStart.accept(String.valueOf(instr.id), String.valueOf(instr.id));
+                        ss.append(",\"relation\":\"points_to\",\"confidence\":\"accurate\"}");
+                    }
+
+                    if ("assign".equals(instr.kind) && !instr.assignedVar.isEmpty()) {
+                        edgeStart.accept(String.valueOf(instr.id), String.valueOf(instr.id));
+                        ss.append(",\"relation\":\"assigns\",\"confidence\":\"accurate\"}");
+
+                        if (instr.text != null && instr.text.contains("(") && instr.text.contains(")")) {
+                            for (int pi = idx - 1; pi >= 0; pi--) {
+                                CfgDataStructures.InstructionInfo prev = bb.instructions.get(pi);
+                                if ("call".equals(prev.kind) && !prev.callTarget.isEmpty()) {
+                                    edgeStart.accept(prev.callTarget, String.valueOf(instr.id));
+                                    ss.append(",\"relation\":\"returns_to\",\"confidence\":\"may\"}");
+                                    break;
+                                }
+                            }
+                        }
+
+                        Long assocNewId = CfgDataStructures.newInstrForAssign.get(instr.id);
+                        if (assocNewId != null) {
+                            edgeStart.accept(String.valueOf(instr.id), String.valueOf(assocNewId));
+                            ss.append(",\"relation\":\"bridge\",\"confidence\":\"accurate\"}");
+                        }
+                    }
+
+                    java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+                    for (String usedName : instr.usedVars) {
+                        if (knownVars.contains(usedName) && seen.add(usedName)) {
+                            edgeStart.accept(String.valueOf(instr.id), String.valueOf(instr.id));
+                            ss.append(",\"relation\":\"use\",\"confidence\":\"accurate\"");
+                            ss.append(",\"var_name\":\"").append(escapeJson(usedName)).append("\"}");
+                        }
                     }
                 }
 
                 if ("jump".equals(bb.terminatorType)) {
-                    if (!firstEdge) ss.append(",");
-                    firstEdge = false;
-                    ss.append("{\"from\":\"").append(escapeJson(bb.id)).append("\"");
-                    ss.append(",\"to\":\"").append(escapeJson(bb.terminatorJumpTarget)).append("\"");
-                    ss.append(",\"relation\":\"control_flow\"");
-                    ss.append(",\"confidence\":\"accurate\"");
-                    ss.append(",\"branch\":\"unconditional\"");
-                    ss.append("}");
+                    edgeStart.accept(String.valueOf(bb.id), String.valueOf(bb.terminatorJumpTarget));
+                    ss.append(",\"relation\":\"control_flow\",\"confidence\":\"accurate\"");
+                    ss.append(",\"branch\":\"unconditional\"}");
                 } else if ("branch".equals(bb.terminatorType)) {
-                    if (!firstEdge) ss.append(",");
-                    firstEdge = false;
-                    ss.append("{\"from\":\"").append(escapeJson(bb.id)).append("\"");
-                    ss.append(",\"to\":\"").append(escapeJson(bb.terminatorTrueBB)).append("\"");
-                    ss.append(",\"relation\":\"control_flow\"");
-                    ss.append(",\"confidence\":\"accurate\"");
-                    ss.append(",\"branch\":\"true\"");
-                    ss.append(",\"condition\":\"").append(escapeJson(bb.terminatorCondition)).append("\"");
-                    ss.append("}");
+                    edgeStart.accept(String.valueOf(bb.id), String.valueOf(bb.terminatorTrueBB));
+                    ss.append(",\"relation\":\"control_flow\",\"confidence\":\"accurate\"");
+                    ss.append(",\"branch\":\"true\",\"condition\":\"").append(escapeJson(bb.terminatorCondition)).append("\"}");
 
-                    if (!firstEdge) ss.append(",");
-                    firstEdge = false;
-                    ss.append("{\"from\":\"").append(escapeJson(bb.id)).append("\"");
-                    ss.append(",\"to\":\"").append(escapeJson(bb.terminatorFalseBB)).append("\"");
-                    ss.append(",\"relation\":\"control_flow\"");
-                    ss.append(",\"confidence\":\"accurate\"");
-                    ss.append(",\"branch\":\"false\"");
-                    ss.append(",\"condition\":\"").append(escapeJson(bb.terminatorCondition)).append("\"");
-                    ss.append("}");
+                    edgeStart.accept(String.valueOf(bb.id), String.valueOf(bb.terminatorFalseBB));
+                    ss.append(",\"relation\":\"control_flow\",\"confidence\":\"accurate\"");
+                    ss.append(",\"branch\":\"false\",\"condition\":\"").append(escapeJson(bb.terminatorCondition)).append("\"}");
                 }
             }
 
             for (String call : func.calls) {
-                if (!firstEdge) ss.append(",");
-                firstEdge = false;
-                ss.append("{\"from\":\"").append(escapeJson(func.signature)).append("\"");
-                ss.append(",\"to\":\"").append(escapeJson(call)).append("\"");
-                ss.append(",\"relation\":\"calls\"");
-                ss.append(",\"confidence\":\"may\"");
-                ss.append("}");
+                edgeStart.accept(func.signature, call);
+                ss.append(",\"relation\":\"calls\",\"confidence\":\"may\"}");
             }
         }
 

@@ -189,7 +189,7 @@ fn main() {
                 if !path.instruction_details.is_empty() {
                     println!("      Instructions:");
                     for detail in &path.instruction_details {
-                        let short_id = detail.id.split("__").last().unwrap_or(&detail.id);
+                        let short_id = detail.id.as_str();
                         let file_str = detail.file.as_ref().map(|f| {
                             let path = std::path::Path::new(f);
                             path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.clone())
@@ -314,7 +314,7 @@ fn main() {
                 if !path.instruction_details.is_empty() {
                     println!("      Execution trace (instruction-level):");
                     for detail in &path.instruction_details {
-                        let short_id = detail.id.split("__").last().unwrap_or(&detail.id);
+                        let short_id = detail.id.as_str();
                         let file_str = detail.file.as_ref().map(|f| {
                             let path = std::path::Path::new(f);
                             path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.clone())
@@ -324,8 +324,7 @@ fn main() {
                             (Some(line), _) => format!("L{}", line + 1),
                             _ => String::new(),
                         };
-                        let func_name = detail.id.find("__").map(|pos| &detail.id[..pos]).unwrap_or(&detail.id);
-                        let lang_tag = if func_name.starts_with("Java_") { "[C]" } else { "[J]" };
+                        let lang_tag = if detail.kind == "call" && detail.text.starts_with("Java_") { "[C]" } else { "[J]" };
                         let text_info = if detail.text.is_empty() {
                             String::new()
                         } else {

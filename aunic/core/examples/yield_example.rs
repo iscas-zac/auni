@@ -15,7 +15,7 @@ async fn main() {
     println!("Step 3: Orchestrator RESUMES tool_a with B1, tool_a computes A2");
     println!();
 
-    let worker_manager = WorkerManager::from_config(50053, "examples/yieldtool/yieldtool.toml")
+    let worker_manager = WorkerManager::from_config(50053, "core/examples/yieldtool/yieldtool.toml")
         .expect("Failed to load config");
 
     let (event_tx, event_rx) = mpsc::channel(32);

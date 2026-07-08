@@ -48,8 +48,10 @@ pub fn find_llvm_impl_for_jni_bridge(
 
     let func_type = NodeType::new("function");
     for func in &graph.find_nodes_by_type(&func_type) {
-        let before_paren = func.name.split('(').next().unwrap_or("");
-        if before_paren.starts_with(&llvm_prefix) && before_paren.ends_with(&llvm_suffix) {
+        let func_name = func.attributes.get("name")
+            .map(|s| s.as_str())
+            .unwrap_or_else(|| func.name.split('(').next().unwrap_or(""));
+        if func_name.starts_with(&llvm_prefix) && func_name.ends_with(&llvm_suffix) {
             return Some(func.id);
         }
     }
@@ -90,27 +92,38 @@ pub fn find_callee_function_by_name(
         if node.name == callee_name {
             return Some(node.id);
         }
-    }
-
-    for node in &graph.find_nodes_by_type(&func_type) {
-        let before_paren = node.name.split('(').next().unwrap_or("");
-        if before_paren == callee_name {
-            return Some(node.id);
-        }
-    }
-
-    if is_llvm_impl_function(callee_name) {
-        for node in &graph.find_nodes_by_type(&func_type) {
-            let before_paren = node.name.split('(').next().unwrap_or("");
-            if is_llvm_impl_function(before_paren) && before_paren == callee_name {
+        if let Some(name_attr) = node.attributes.get("name") {
+            if name_attr == callee_name {
                 return Some(node.id);
             }
         }
     }
 
     for node in &graph.find_nodes_by_type(&func_type) {
-        let before_paren = node.name.split('(').next().unwrap_or("");
-        if !is_jni_bridge_function(before_paren) && before_paren.ends_with(callee_name) {
+        let func_name = node.attributes.get("name")
+            .map(|s| s.as_str())
+            .unwrap_or_else(|| node.name.split('(').next().unwrap_or(""));
+        if func_name == callee_name {
+            return Some(node.id);
+        }
+    }
+
+    if is_llvm_impl_function(callee_name) {
+        for node in &graph.find_nodes_by_type(&func_type) {
+            let func_name = node.attributes.get("name")
+                .map(|s| s.as_str())
+                .unwrap_or_else(|| node.name.split('(').next().unwrap_or(""));
+            if is_llvm_impl_function(func_name) && func_name == callee_name {
+                return Some(node.id);
+            }
+        }
+    }
+
+    for node in &graph.find_nodes_by_type(&func_type) {
+        let func_name = node.attributes.get("name")
+            .map(|s| s.as_str())
+            .unwrap_or_else(|| node.name.split('(').next().unwrap_or(""));
+        if !is_jni_bridge_function(func_name) && func_name.ends_with(callee_name) {
             return Some(node.id);
         }
     }

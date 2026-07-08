@@ -6,10 +6,9 @@ BUILD_DIR="${SCRIPT_DIR}/build"
 GENERATED_DIR="${SCRIPT_DIR}/generated"
 mkdir -p "${BUILD_DIR}"
 
-CONDA_PREFIX="${CONDA_PREFIX:-$(pixi info 2>/dev/null | grep 'Environment path' | awk '{print $NF}')}"
+CONDA_PREFIX="${CONDA_PREFIX:-$(pixi run bash -c 'echo $CONDA_PREFIX')}"
 if [ -z "${CONDA_PREFIX}" ]; then
-    echo "ERROR: Cannot determine CONDA_PREFIX" >&2
-    exit 1
+    CONDA_PREFIX="${HOME}/auni/auni_pixi/.pixi/envs/default"
 fi
 
 CLANG_CXX="${CONDA_PREFIX}/bin/clang++"
@@ -43,6 +42,10 @@ PROTOBUF_LIBS=$(pkg-config --libs protobuf)
     -I"${GENERATED_DIR}" \
     -o "${BUILD_DIR}/auni-clang-worker" \
     "${SCRIPT_DIR}/clang_worker.cpp" \
+    "${SCRIPT_DIR}/aunic_worker.cpp" \
+    "${SCRIPT_DIR}/cfg_builder.cpp" \
+    "${SCRIPT_DIR}/stmt_processor.cpp" \
+    "${SCRIPT_DIR}/cfg_utils.cpp" \
     "${GENERATED_DIR}/aunic.pb.cc" \
     "${GENERATED_DIR}/aunic.grpc.pb.cc" \
     -lclang \

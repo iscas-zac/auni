@@ -11,30 +11,36 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
 pub struct BasicBlock {
-    pub id: String,
+    pub id: u64,
     pub label: String,
     pub parent_function: String,
     pub instructions: Vec<Instruction>,
     pub terminator: Terminator,
+    pub attributes: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Instruction {
-    pub id: String,
+    pub id: u64,
     pub kind: InstructionKind,
     pub text: String,
     pub location: Option<FilePosition>,
-    /// Structured properties extracted by the frontend (e.g. return_value, lhs_var, callee)
     pub properties: HashMap<String, String>,
+    pub attributes: HashMap<String, String>,
 }
 
 impl Instruction {
-    pub fn new(id: String, kind: InstructionKind, text: String, location: Option<FilePosition>) -> Self {
-        Self { id, kind, text, location, properties: HashMap::new() }
+    pub fn new(id: u64, kind: InstructionKind, text: String, location: Option<FilePosition>) -> Self {
+        Self { id, kind, text, location, properties: HashMap::new(), attributes: HashMap::new() }
     }
 
     pub fn with_property(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.properties.insert(key.into(), value.into());
+        self
+    }
+
+    pub fn with_attribute(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.attributes.insert(key.into(), value.into());
         self
     }
 
@@ -63,16 +69,16 @@ pub enum InstructionKind {
 
 #[derive(Debug, Clone)]
 pub enum Terminator {
-    Jump(String),
+    Jump(u64),
     Branch {
         condition: String,
-        true_bb: String,
-        false_bb: String,
+        true_bb: u64,
+        false_bb: u64,
     },
     Switch {
         expr: String,
-        cases: Vec<(String, String)>,
-        default: Option<String>,
+        cases: Vec<(String, u64)>,
+        default: Option<u64>,
     },
     Return(Option<String>),
     Throw {
@@ -80,7 +86,7 @@ pub enum Terminator {
     },
     CallReturn {
         target: String,
-        return_bb: String,
+        return_bb: u64,
     },
     Unreachable,
 }
@@ -89,8 +95,8 @@ pub enum Terminator {
 pub struct FunctionCfg {
     pub function_name: String,
     pub function_signature: String,
-    pub entry_bb: String,
-    pub blocks: HashMap<String, BasicBlock>,
+    pub entry_bb: u64,
+    pub blocks: HashMap<u64, BasicBlock>,
     pub location: Option<FilePosition>,
     pub source_file: Option<String>,
 }
@@ -111,9 +117,12 @@ impl FunctionCfg {
             if let Some(ref sf) = self.source_file {
                 bb_attrs.insert("source_file".to_string(), sf.clone());
             }
+            for (k, v) in &bb.attributes {
+                bb_attrs.insert(k.clone(), v.clone());
+            }
 
             nodes.push(FragmentNode {
-                id: bb_id.clone(),
+                id: bb_id.to_string(),
                 node_type: "basic_block".to_string(),
                 attributes: bb_attrs,
             });
@@ -121,7 +130,7 @@ impl FunctionCfg {
             // Function contains basic block
             edges.push(FragmentEdge {
                 from: self.function_signature.clone(),
-                to: bb_id.clone(),
+                to: bb_id.to_string(),
                 relation: "contains".to_string(),
                 confidence: "accurate".to_string(),
                 attributes: {
@@ -134,7 +143,7 @@ impl FunctionCfg {
             // Mark entry block with entry_of edge (bb → function)
             if *bb_id == self.entry_bb {
                 edges.push(FragmentEdge {
-                    from: bb_id.clone(),
+                    from: bb_id.to_string(),
                     to: self.function_signature.clone(),
                     relation: "entry_of".to_string(),
                     confidence: "accurate".to_string(),
@@ -155,7 +164,7 @@ impl FunctionCfg {
             };
             if is_exit {
                 edges.push(FragmentEdge {
-                    from: bb_id.clone(),
+                    from: bb_id.to_string(),
                     to: self.function_signature.clone(),
                     relation: "exit_of".to_string(),
                     confidence: "accurate".to_string(),
@@ -184,16 +193,22 @@ impl FunctionCfg {
                 if let Some(ref sf) = self.source_file {
                     instr_attrs.insert("source_file".to_string(), sf.clone());
                 }
+                for (k, v) in &instr.properties {
+                    instr_attrs.insert(k.clone(), v.clone());
+                }
+                for (k, v) in &instr.attributes {
+                    instr_attrs.insert(k.clone(), v.clone());
+                }
 
                 nodes.push(FragmentNode {
-                    id: instr.id.clone(),
+                    id: instr.id.to_string(),
                     node_type: "instruction".to_string(),
                     attributes: instr_attrs,
                 });
 
                 edges.push(FragmentEdge {
-                    from: bb_id.clone(),
-                    to: instr.id.clone(),
+                    from: bb_id.to_string(),
+                    to: instr.id.to_string(),
                     relation: "contains".to_string(),
                     confidence: "accurate".to_string(),
                     attributes: {
@@ -204,9 +219,10 @@ impl FunctionCfg {
                 });
 
                 if instr.kind == InstructionKind::Call {
+                    let callee = instr.properties.get("callee").cloned().unwrap_or_else(|| instr.text.clone());
                     edges.push(FragmentEdge {
-                        from: instr.id.clone(),
-                        to: instr.text.clone(),
+                        from: instr.id.to_string(),
+                        to: callee,
                         relation: "calls".to_string(),
                         confidence: "may".to_string(),
                         attributes: {
@@ -223,8 +239,8 @@ impl FunctionCfg {
             match &bb.terminator {
                 Terminator::Jump(target) => {
                     edges.push(FragmentEdge {
-                        from: bb_id.clone(),
-                        to: target.clone(),
+                        from: bb_id.to_string(),
+                        to: target.to_string(),
                         relation: "cf_unconditional".to_string(),
                         confidence: "accurate".to_string(),
                         attributes: {
@@ -236,8 +252,8 @@ impl FunctionCfg {
                 }
                 Terminator::Branch { condition, true_bb, false_bb } => {
                     edges.push(FragmentEdge {
-                        from: bb_id.clone(),
-                        to: true_bb.clone(),
+                        from: bb_id.to_string(),
+                        to: true_bb.to_string(),
                         relation: "cf_true".to_string(),
                         confidence: "accurate".to_string(),
                         attributes: {
@@ -248,8 +264,8 @@ impl FunctionCfg {
                         },
                     });
                     edges.push(FragmentEdge {
-                        from: bb_id.clone(),
-                        to: false_bb.clone(),
+                        from: bb_id.to_string(),
+                        to: false_bb.to_string(),
                         relation: "cf_false".to_string(),
                         confidence: "accurate".to_string(),
                         attributes: {
@@ -263,8 +279,8 @@ impl FunctionCfg {
                 Terminator::Switch { expr, cases, default } => {
                     for (value, target) in cases {
                         edges.push(FragmentEdge {
-                            from: bb_id.clone(),
-                            to: target.clone(),
+                            from: bb_id.to_string(),
+                            to: target.to_string(),
                             relation: "cf_switch".to_string(),
                             confidence: "accurate".to_string(),
                             attributes: {
@@ -278,8 +294,8 @@ impl FunctionCfg {
                     }
                     if let Some(def_target) = default {
                         edges.push(FragmentEdge {
-                            from: bb_id.clone(),
-                            to: def_target.clone(),
+                            from: bb_id.to_string(),
+                            to: def_target.to_string(),
                             relation: "cf_default".to_string(),
                             confidence: "accurate".to_string(),
                             attributes: {
@@ -294,7 +310,7 @@ impl FunctionCfg {
                 Terminator::Return(_) | Terminator::Unreachable => {}
                 Terminator::Throw { exception_type } => {
                     edges.push(FragmentEdge {
-                        from: bb_id.clone(),
+                        from: bb_id.to_string(),
                         to: self.function_signature.clone(),
                         relation: "throws".to_string(),
                         confidence: "may".to_string(),
@@ -308,7 +324,7 @@ impl FunctionCfg {
                 }
                 Terminator::CallReturn { target, return_bb } => {
                     edges.push(FragmentEdge {
-                        from: bb_id.clone(),
+                        from: bb_id.to_string(),
                         to: target.clone(),
                         relation: "calls".to_string(),
                         confidence: "may".to_string(),
@@ -319,8 +335,8 @@ impl FunctionCfg {
                         },
                     });
                     edges.push(FragmentEdge {
-                        from: bb_id.clone(),
-                        to: return_bb.clone(),
+                        from: bb_id.to_string(),
+                        to: return_bb.to_string(),
                         relation: "cf_return_from_call".to_string(),
                         confidence: "accurate".to_string(),
                         attributes: {
@@ -353,9 +369,12 @@ impl FunctionCfg {
             if let Some(ref sf) = self.source_file {
                 bb_attrs.insert("source_file".to_string(), sf.clone());
             }
+            for (k, v) in &bb.attributes {
+                bb_attrs.insert(k.clone(), v.clone());
+            }
 
             node_specs.push(NodeSpec {
-                name: bb_id.clone(),
+                name: bb_id.to_string(),
                 node_type: NodeType::new("basic_block"),
                 attributes: bb_attrs,
                 source_location: None,
@@ -364,7 +383,7 @@ impl FunctionCfg {
             // Function contains basic block
             edge_specs.push(EdgeSpec {
                 from_name: self.function_signature.clone(),
-                to_name: bb_id.clone(),
+                to_name: bb_id.to_string(),
                 relation: Relation::contains(),
                 confidence: Confidence::Accurate,
                 provenance: provenance.clone(),
@@ -374,7 +393,7 @@ impl FunctionCfg {
             // Mark entry block
             if *bb_id == self.entry_bb {
                 edge_specs.push(EdgeSpec {
-                    from_name: bb_id.clone(),
+                    from_name: bb_id.to_string(),
                     to_name: self.function_signature.clone(),
                     relation: Relation::new(Relation::ENTRY_OF),
                     confidence: Confidence::Accurate,
@@ -392,7 +411,7 @@ impl FunctionCfg {
             };
             if is_exit {
                 edge_specs.push(EdgeSpec {
-                    from_name: bb_id.clone(),
+                    from_name: bb_id.to_string(),
                     to_name: self.function_signature.clone(),
                     relation: Relation::new(Relation::EXIT_OF),
                     confidence: Confidence::Accurate,
@@ -410,6 +429,9 @@ impl FunctionCfg {
                 for (k, v) in &instr.properties {
                     instr_attrs.insert(k.clone(), v.clone());
                 }
+                for (k, v) in &instr.attributes {
+                    instr_attrs.insert(k.clone(), v.clone());
+                }
                 if let Some(ref sf) = self.source_file {
                     instr_attrs.insert("source_file".to_string(), sf.clone());
                 }
@@ -417,15 +439,15 @@ impl FunctionCfg {
                 let source_location = instr.location.clone();
 
                 node_specs.push(NodeSpec {
-                    name: instr.id.clone(),
+                    name: instr.id.to_string(),
                     node_type: NodeType::new("instruction"),
                     attributes: instr_attrs,
                     source_location,
                 });
 
                 edge_specs.push(EdgeSpec {
-                    from_name: bb_id.clone(),
-                    to_name: instr.id.clone(),
+                    from_name: bb_id.to_string(),
+                    to_name: instr.id.to_string(),
                     relation: Relation::contains(),
                     confidence: Confidence::Accurate,
                     provenance: provenance.clone(),
@@ -433,9 +455,10 @@ impl FunctionCfg {
                 });
 
                 if instr.kind == InstructionKind::Call {
+                    let callee = instr.properties.get("callee").cloned().unwrap_or_else(|| instr.text.clone());
                     edge_specs.push(EdgeSpec {
-                        from_name: instr.id.clone(),
-                        to_name: instr.text.clone(),
+                        from_name: instr.id.to_string(),
+                        to_name: callee,
                         relation: Relation::calls(),
                         confidence: Confidence::May,
                         provenance: provenance.clone(),
@@ -448,8 +471,8 @@ impl FunctionCfg {
             match &bb.terminator {
                 Terminator::Jump(target) => {
                     edge_specs.push(EdgeSpec {
-                        from_name: bb_id.clone(),
-                        to_name: target.clone(),
+                        from_name: bb_id.to_string(),
+                        to_name: target.to_string(),
                         relation: Relation::cf_unconditional(),
                         confidence: Confidence::Accurate,
                         provenance: provenance.clone(),
@@ -460,8 +483,8 @@ impl FunctionCfg {
                     let mut true_attrs = HashMap::new();
                     true_attrs.insert("condition".to_string(), condition.clone());
                     edge_specs.push(EdgeSpec {
-                        from_name: bb_id.clone(),
-                        to_name: true_bb.clone(),
+                        from_name: bb_id.to_string(),
+                        to_name: true_bb.to_string(),
                         relation: Relation::cf_true(),
                         confidence: Confidence::Accurate,
                         provenance: provenance.clone(),
@@ -470,8 +493,8 @@ impl FunctionCfg {
                     let mut false_attrs = HashMap::new();
                     false_attrs.insert("condition".to_string(), condition.clone());
                     edge_specs.push(EdgeSpec {
-                        from_name: bb_id.clone(),
-                        to_name: false_bb.clone(),
+                        from_name: bb_id.to_string(),
+                        to_name: false_bb.to_string(),
                         relation: Relation::cf_false(),
                         confidence: Confidence::Accurate,
                         provenance: provenance.clone(),
@@ -484,8 +507,8 @@ impl FunctionCfg {
                         attrs.insert("case_value".to_string(), value.clone());
                         attrs.insert("condition".to_string(), expr.clone());
                         edge_specs.push(EdgeSpec {
-                            from_name: bb_id.clone(),
-                            to_name: target.clone(),
+                            from_name: bb_id.to_string(),
+                            to_name: target.to_string(),
                             relation: Relation::cf_switch(),
                             confidence: Confidence::Accurate,
                             provenance: provenance.clone(),
@@ -496,8 +519,8 @@ impl FunctionCfg {
                         let mut attrs = HashMap::new();
                         attrs.insert("condition".to_string(), expr.clone());
                         edge_specs.push(EdgeSpec {
-                            from_name: bb_id.clone(),
-                            to_name: def_target.clone(),
+                            from_name: bb_id.to_string(),
+                            to_name: def_target.to_string(),
                             relation: Relation::cf_default(),
                             confidence: Confidence::Accurate,
                             provenance: provenance.clone(),
@@ -510,7 +533,7 @@ impl FunctionCfg {
                     let mut attrs = HashMap::new();
                     attrs.insert("exception_type".to_string(), exception_type.clone());
                     edge_specs.push(EdgeSpec {
-                        from_name: bb_id.clone(),
+                        from_name: bb_id.to_string(),
                         to_name: self.function_signature.clone(),
                         relation: Relation::throws(),
                         confidence: Confidence::May,
@@ -520,7 +543,7 @@ impl FunctionCfg {
                 }
                 Terminator::CallReturn { target, return_bb } => {
                     edge_specs.push(EdgeSpec {
-                        from_name: bb_id.clone(),
+                        from_name: bb_id.to_string(),
                         to_name: target.clone(),
                         relation: Relation::calls(),
                         confidence: Confidence::May,
@@ -528,8 +551,8 @@ impl FunctionCfg {
                         attributes: HashMap::new(),
                     });
                     edge_specs.push(EdgeSpec {
-                        from_name: bb_id.clone(),
-                        to_name: return_bb.clone(),
+                        from_name: bb_id.to_string(),
+                        to_name: return_bb.to_string(),
                         relation: Relation::cf_return_from_call(),
                         confidence: Confidence::Accurate,
                         provenance: provenance.clone(),
@@ -544,8 +567,8 @@ impl FunctionCfg {
 }
 
 pub struct CfgBuilderContext {
-    bb_counter: usize,
-    instr_counter: usize,
+    bb_counter: u64,
+    instr_counter: u64,
 }
 
 impl CfgBuilderContext {
@@ -556,14 +579,14 @@ impl CfgBuilderContext {
         }
     }
 
-    pub fn next_bb_id(&mut self, func_sig: &str, hint: &str) -> String {
-        let id = format!("{}__BB{}_{}", func_sig, self.bb_counter, hint);
+    pub fn next_bb_id(&mut self) -> u64 {
+        let id = self.bb_counter;
         self.bb_counter += 1;
         id
     }
 
-    pub fn next_instr_id(&mut self, func_sig: &str, kind: &str) -> String {
-        let id = format!("{}__i{}_{}", func_sig, self.instr_counter, kind);
+    pub fn next_instr_id(&mut self) -> u64 {
+        let id = self.instr_counter;
         self.instr_counter += 1;
         id
     }

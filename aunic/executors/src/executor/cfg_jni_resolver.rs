@@ -93,25 +93,23 @@ impl CfgJniResolver {
     /// // → Some(NodeId(25))  // Java_..._dispatchCommand__BB0
     /// ```
     pub fn try_resolve_entry_bb(&self, graph: &Graph, func_id: NodeId) -> Option<NodeId> {
-        // First: try using the entry_of relation (new style)
         if let Some(entry_bb) = graph.entry_block(func_id) {
             return Some(entry_bb);
         }
 
-        // Fallback: look for basic_block children with BB0 in name
-        let func_name = graph.get_node(func_id)?.name.clone();
-        let prefix = format!("{}__BB0_", func_name);
         for edge in graph.outgoing_edges(func_id) {
             if edge.relation == Relation::contains() {
                 if let Some(child) = graph.get_node(edge.to) {
-                    if child.node_type.as_str() == "basic_block" && child.name.starts_with(&prefix) {
-                        return Some(edge.to);
+                    if child.node_type.as_str() == "basic_block" {
+                        let label = child.attributes.get("label").map(|s| s.as_str()).unwrap_or("");
+                        if label == "entry" {
+                            return Some(edge.to);
+                        }
                     }
                 }
             }
         }
 
-        // Last resort: return first basic_block child
         for edge in graph.outgoing_edges(func_id) {
             if edge.relation == Relation::contains() {
                 if let Some(child) = graph.get_node(edge.to) {

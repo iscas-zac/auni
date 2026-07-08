@@ -307,13 +307,20 @@ impl GlobalBlackboard {
         }
 
         for fedge in &fragment_edges {
+            // For `calls` edges, the target is always a function even if we
+            // don't know its full signature. Mark it as `function` rather
+            // than the generic `unknown` so downstream consumers can treat
+            // it as a callable.
+            let inferred_to_type = if fedge.relation == "calls" { "function" } else { "unknown" };
+            let inferred_from_type = if fedge.relation == "calls" { "function" } else { "unknown" };
+
             let from_id = if self.node_name_to_id.contains_key(&fedge.from) {
                 *self.node_name_to_id.get(&fedge.from).unwrap()
             } else if let Some(existing_id) = self.find_node_id_by_prefix(&format!("{}(", fedge.from)) {
                 self.node_name_to_id.insert(fedge.from.clone(), existing_id);
                 existing_id
             } else {
-                let new_id = self.graph.create_node(NodeType::new("unknown"), fedge.from.clone());
+                let new_id = self.graph.create_node(NodeType::new(inferred_from_type), fedge.from.clone());
                 self.node_name_to_id.insert(fedge.from.clone(), new_id);
                 new_id
             };
@@ -324,7 +331,7 @@ impl GlobalBlackboard {
                 self.node_name_to_id.insert(fedge.to.clone(), existing_id);
                 existing_id
             } else {
-                let new_id = self.graph.create_node(NodeType::new("unknown"), fedge.to.clone());
+                let new_id = self.graph.create_node(NodeType::new(inferred_to_type), fedge.to.clone());
                 self.node_name_to_id.insert(fedge.to.clone(), new_id);
                 new_id
             };
@@ -549,6 +556,7 @@ pub struct Orchestrator {
     tasks: DashMap<String, TaskState>,
     pending_tasks_by_worker: DashMap<String, Vec<String>>,
     outbound_tx: broadcast::Sender<OutboundEvent>,
+    monitor: Option<Arc<crate::comm_monitor::CommMonitor>>,
 }
 
 impl Orchestrator {
@@ -561,6 +569,7 @@ impl Orchestrator {
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
             outbound_tx,
+            monitor: None,
         }
     }
 
@@ -573,6 +582,7 @@ impl Orchestrator {
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
             outbound_tx,
+            monitor: None,
         }
     }
 
@@ -585,7 +595,13 @@ impl Orchestrator {
             tasks: DashMap::new(),
             pending_tasks_by_worker: DashMap::new(),
             outbound_tx,
+            monitor: None,
         }
+    }
+
+    pub fn with_monitor(mut self, monitor: Arc<crate::comm_monitor::CommMonitor>) -> Self {
+        self.monitor = Some(monitor);
+        self
     }
 
     pub fn blackboard(&self) -> Arc<GlobalBlackboard> {
@@ -707,6 +723,10 @@ impl Orchestrator {
             })),
         };
 
+        if let Some(ref monitor) = self.monitor {
+            monitor.log_orchestration_message(worker_id, &msg);
+        }
+
         match channel.send(Ok(msg)).await {
             Ok(()) => {
                 self.task_state_transition(trace_id, None, "waiting_for_response", "task sent to worker");
@@ -757,14 +777,18 @@ impl Orchestrator {
                 };
 
                 let msg = OrchestrationMessage {
-                    trace_id: trace_id.clone(),
-                    payload: Some(crate::pb::orchestration_message::Payload::StartTask(crate::pb::StartTaskCommand {
-                        interaction_type: interaction_type.clone(),
-                        parameters: parameters.clone(),
-                    })),
-                };
+                        trace_id: trace_id.clone(),
+                        payload: Some(crate::pb::orchestration_message::Payload::StartTask(crate::pb::StartTaskCommand {
+                            interaction_type: interaction_type.clone(),
+                            parameters: parameters.clone(),
+                        })),
+                    };
 
-                match channel.send(Ok(msg)).await {
+                    if let Some(ref monitor) = self.monitor {
+                        monitor.log_orchestration_message(worker_id, &msg);
+                    }
+
+                    match channel.send(Ok(msg)).await {
                     Ok(()) => {
                         let _ = connection_notifier.send(());
                         self.task_state_transition(&trace_id, Some("waiting_for_connection"), "waiting_for_response", "pending task sent");
@@ -943,6 +967,29 @@ impl Orchestrator {
         registry: &mut ExecutorRegistry,
         task_configs: HashMap<String, Vec<ExecutorTaskConfig>>,
     ) -> Result<(Self, Vec<ExecutorOutput>), String> {
+        // No-op hook: the type annotation is required so the compiler can
+        // infer F for run_dag_with_orchestrator_hooked.
+        let no_hook: Option<fn(&str, &ExecutorOutput, &Graph)> = None;
+        self.run_dag_with_orchestrator_hooked(registry, task_configs, no_hook).await
+    }
+
+    /// Like `run_dag_with_orchestrator`, but invokes `hook` after each task
+    /// completes. The hook receives the task's output and a snapshot of the
+    /// current graph (via the shared blackboard), and may perform arbitrary
+    /// side effects (logging, writing files, emitting notifications, etc.).
+    ///
+    /// The hook is called after the task's output has been recorded and gRPC
+    /// events have been drained, so the graph snapshot reflects the task's
+    /// contributions.
+    pub async fn run_dag_with_orchestrator_hooked<F>(
+        mut self,
+        registry: &mut ExecutorRegistry,
+        task_configs: HashMap<String, Vec<ExecutorTaskConfig>>,
+        mut hook: Option<F>,
+    ) -> Result<(Self, Vec<ExecutorOutput>), String>
+    where
+        F: FnMut(&str, &ExecutorOutput, &Graph),
+    {
         let _timer = crate::perf::ScopeTimer::new("run_dag_with_orchestrator");
         let dag = ExecutionDag::build(registry)?;
 
@@ -994,6 +1041,9 @@ impl Orchestrator {
                     if let Some(ref prov) = output.provenance {
                         provenance_map.insert(executor_name.clone(), prov.clone());
                     }
+                    if let Some(ref mut h) = hook {
+                        h(&task_id, &output, self.blackboard.graph());
+                    }
                     all_outputs.push(output);
                 } else {
                     for task_config in tasks {
@@ -1015,6 +1065,9 @@ impl Orchestrator {
 
                         if let Some(ref prov) = output.provenance {
                             provenance_map.insert(executor_name.clone(), prov.clone());
+                        }
+                        if let Some(ref mut h) = hook {
+                            h(&task_id, &output, self.blackboard.graph());
                         }
                         all_outputs.push(output);
                     }

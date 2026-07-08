@@ -316,10 +316,10 @@ impl Rule for Rule7CtoJavaParamPass {
                     let java_param_id = java_params[idx];
 
                     let jni_arg_id = resolve_var_node(
-                        ctx.graph, ctx.flow_edges, arg_name, &func.name,
+                        ctx.graph, ctx.flow_edges, arg_name, func.id,
                     );
 
-                    log::info!("[Rule7] resolve_var_node('{}', '{}') = {:?}", arg_name, func.name, jni_arg_id);
+                    log::info!("[Rule7] resolve_var_node('{}', node_id={}) = {:?}", arg_name, func.id.0, jni_arg_id);
 
                     if let Some(arg_id) = jni_arg_id {
                         let arg_line = get_line_1indexed(ctx.graph, arg_id);
@@ -430,7 +430,7 @@ impl Rule for Rule8CtoJavaReturn {
                 };
 
                 let assign_var_id = resolve_var_node(
-                    ctx.graph, ctx.flow_edges, &lhs_var, &func.name,
+                    ctx.graph, ctx.flow_edges, &lhs_var, func.id,
                 );
 
                 if let Some(assign_id) = assign_var_id {
@@ -1001,7 +1001,10 @@ impl Rule for Rule6JniParamPass {
                     };
 
                     for (assign_id, _full_text, rhs) in &java_call_sites {
-                        let parent_method = find_parent_method_name(ctx.graph, *assign_id);
+                        let parent_method_id = find_parent_method_id(ctx.graph, *assign_id);
+                        let Some(parent_method_id) = parent_method_id else {
+                            continue;
+                        };
 
                         if let Some(open) = rhs.find('(') {
                             if let Some(close) = rhs.rfind(')') {
@@ -1024,7 +1027,7 @@ impl Rule for Rule6JniParamPass {
                                     let jni_bridge_source = get_source_file(ctx.graph, jni_bridge.id);
 
                                     let arg_node_id = resolve_var_node(
-                                        ctx.graph, ctx.flow_edges, arg_name, &parent_method,
+                                        ctx.graph, ctx.flow_edges, arg_name, parent_method_id,
                                     );
 
                                     if let Some(arg_id) = arg_node_id {

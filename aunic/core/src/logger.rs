@@ -50,11 +50,11 @@ impl AunicLogger {
             .open(&log_path)
         {
             Ok(file) => {
-                eprintln!("[LOGGER] Log file created at: {}", log_path.display());
+                // eprintln!("[LOGGER] Log file created at: {}", log_path.display());
                 Some(file)
             }
             Err(e) => {
-                eprintln!("[LOGGER] Failed to create log file at {}: {}", log_path.display(), e);
+                // eprintln!("[LOGGER] Failed to create log file at {}: {}", log_path.display(), e);
                 None
             }
         }

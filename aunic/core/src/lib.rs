@@ -4,6 +4,7 @@ pub mod perf;
 pub mod worker_manager;
 pub mod orchestrator;
 pub mod lsp_server;
+pub mod comm_monitor;
 pub mod location;
 pub mod rust_analyzer;
 pub mod cross_function_analyzer;
@@ -15,6 +16,7 @@ pub mod cache;
 
 pub use grpc_server::GrpcServer;
 pub use logger::init_logger;
+pub use comm_monitor::CommMonitor;
 pub use worker_manager::{WorkerManager, ToolConfig, InteractionConfig, WorkerInfo, WorkerStatus, InternalTaskConfig, ToolMode};
 pub use orchestrator::{Orchestrator, OrchestrationEvent, GlobalBlackboard, OutboundEvent, GraphQueryType, GraphQueryResult, TaskResult, FragmentNode, FragmentEdge, NodeSpec, EdgeSpec};
 pub use lsp_server::LspServer;

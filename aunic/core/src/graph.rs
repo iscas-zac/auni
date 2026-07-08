@@ -133,6 +133,12 @@ impl Relation {
     pub const PARAMETER_TO: &'static str = "parameter_to";
     pub const ARGUMENT_TO: &'static str = "argument_to";
 
+    // Assignment relations
+    // An instruction (or function call return) assigns a value to a variable.
+    // Used to reconstruct data-flow: variable --argument_to--> parameter,
+    // function --returns_to--> variable, instruction --assigns--> variable.
+    pub const ASSIGNS: &'static str = "assigns";
+
     // Access relations
     pub const FIELD_ACCESS: &'static str = "field_access";
     pub const REFERENCES: &'static str = "references";
@@ -190,6 +196,7 @@ impl Relation {
     pub fn data_flow() -> Self { Self::new(Self::DATA_FLOW) }
     pub fn parameter_to() -> Self { Self::new(Self::PARAMETER_TO) }
     pub fn argument_to() -> Self { Self::new(Self::ARGUMENT_TO) }
+    pub fn assigns() -> Self { Self::new(Self::ASSIGNS) }
     pub fn returns_to() -> Self { Self::new(Self::RETURNS_TO) }
     pub fn field_access() -> Self { Self::new(Self::FIELD_ACCESS) }
     pub fn alias() -> Self { Self::new(Self::ALIAS) }

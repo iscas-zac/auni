@@ -391,12 +391,12 @@ fn find_condition_instruction(
     bb_id: NodeId,
     path: &CfgPath,
 ) -> Option<(String, Option<String>, Option<u32>)> {
-    let bb_name = graph.get_node(bb_id).map(|n| n.name.clone())?;
+    let bb_attrs = graph.get_node(bb_id).and_then(|n| n.attributes.get("function").cloned())?;
 
     for detail in &path.instruction_details {
         if detail.kind == "condition" {
-            if let Some(instr_bb) = detail.id.split("__").next() {
-                if instr_bb == bb_name {
+            if let Some(instr_func) = detail.attributes.get("function") {
+                if instr_func == &bb_attrs {
                     return Some((detail.id.clone(), detail.file.clone(), detail.start_line));
                 }
             }
@@ -408,10 +408,13 @@ fn find_condition_instruction(
             continue;
         }
         let child = graph.get_node(edge.to)?;
-        if child.node_type.as_str() == "instruction" && child.name.contains("condition") {
-            let file = child.attributes.get("source_file").cloned();
-            let line = child.attributes.get("start_line").and_then(|l| l.parse::<u32>().ok());
-            return Some((child.name.clone(), file, line));
+        if child.node_type.as_str() == "instruction" {
+            let kind = child.attributes.get("kind").map(|s| s.as_str()).unwrap_or("");
+            if kind == "condition" {
+                let file = child.attributes.get("source_file").cloned();
+                let line = child.attributes.get("start_line").and_then(|l| l.parse::<u32>().ok());
+                return Some((child.name.clone(), file, line));
+            }
         }
     }
     None

@@ -58,6 +58,22 @@ pub fn find_parent_method_name(graph: &Graph, node_id: NodeId) -> String {
     String::new()
 }
 
+pub fn find_parent_method_id(graph: &Graph, node_id: NodeId) -> Option<NodeId> {
+    for edge in graph.incoming_edges(node_id) {
+        if edge.relation == Relation::contains() {
+            if let Some(parent) = graph.get_node(edge.from) {
+                if parent.node_type.as_str() == "method" || parent.node_type.as_str() == "function" {
+                    return Some(edge.from);
+                }
+                if let Some(grandparent) = find_parent_method_id(graph, edge.from) {
+                    return Some(grandparent);
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn get_formal_parameters(graph: &Graph, method_id: NodeId) -> Vec<NodeId> {
     let mut params = Vec::new();
     for edge in graph.outgoing_edges(method_id) {
@@ -149,28 +165,29 @@ pub fn find_method_node_by_name(graph: &Graph, name: &str) -> Option<NodeId> {
         if node.name == name {
             return Some(node.id);
         }
-    }
-    for node in &graph.find_nodes_by_type(&method_type) {
-        if node.name.starts_with(&format!("{}(", name)) {
+        if node.attributes.get("name").map(|s| s.as_str()) == Some(name) {
             return Some(node.id);
         }
     }
-    let attr_name = graph.find_nodes_by_type(&method_type).iter()
-        .find(|n| n.attributes.get("name").map(|s| s.as_str()) == Some(name))
-        .map(|n| n.id);
-    if attr_name.is_some() {
-        return attr_name;
+    for node in &graph.find_nodes_by_type(&method_type) {
+        let node_name = node.attributes.get("name").map(|s| s.as_str()).unwrap_or(&node.name);
+        if node_name.starts_with(&format!("{}(", name)) {
+            return Some(node.id);
+        }
     }
     let short_name = name.rsplit('.').next().unwrap_or(name);
     if short_name != name {
         for node in &graph.find_nodes_by_type(&method_type) {
-            let node_short = node.attributes.get("short_name").map(|s| s.as_str()).unwrap_or_else(|| node.name.rsplit('.').next().unwrap_or(&node.name));
+            let node_short = node.attributes.get("short_name").map(|s| s.as_str())
+                .or_else(|| node.attributes.get("name").map(|s| s.as_str()))
+                .unwrap_or_else(|| node.name.rsplit('.').next().unwrap_or(&node.name));
             if node_short == short_name || node.name == short_name {
                 return Some(node.id);
             }
         }
         for node in &graph.find_nodes_by_type(&method_type) {
-            if node.name.starts_with(&format!("{}(", short_name)) {
+            let node_name = node.attributes.get("name").map(|s| s.as_str()).unwrap_or(&node.name);
+            if node_name.starts_with(&format!("{}(", short_name)) {
                 return Some(node.id);
             }
         }
@@ -201,11 +218,13 @@ pub fn find_callee_return_node(
 
         let instr_type = NodeType::new("instruction");
         for instr in &graph.find_nodes_by_type(&instr_type) {
-            let parent = find_parent_method_name(graph, instr.id);
-            if parent == callee_name || parent.starts_with(&format!("{}(", callee_name)) {
-                let kind = instr.attributes.get("kind").map(|s| s.as_str()).unwrap_or("");
-                if kind == "return" {
-                    return Some(instr.id);
+            let parent_id = find_parent_method_id(graph, instr.id);
+            if let Some(parent_id) = parent_id {
+                if parent_id == callee_id {
+                    let kind = instr.attributes.get("kind").map(|s| s.as_str()).unwrap_or("");
+                    if kind == "return" {
+                        return Some(instr.id);
+                    }
                 }
             }
         }
@@ -532,15 +551,13 @@ pub fn resolve_var_node(
     graph: &Graph,
     flow_edges: &[super::FlowEdge],
     var_name: &str,
-    parent_method: &str,
+    parent_method_id: NodeId,
 ) -> Option<NodeId> {
     let instr_type = NodeType::new("instruction");
-    let method_type = NodeType::new("method");
-    let func_type = NodeType::new("function");
 
     for instr_node in graph.find_nodes_by_type(&instr_type) {
-        let instr_parent = find_parent_method_name(graph, instr_node.id);
-        if instr_parent != parent_method {
+        let instr_parent_id = find_parent_method_id(graph, instr_node.id);
+        if instr_parent_id != Some(parent_method_id) {
             continue;
         }
         let kind = instr_node.attributes.get("kind").map(|s| s.as_str()).unwrap_or("");
@@ -570,22 +587,14 @@ pub fn resolve_var_node(
         }
     }
 
-    for parent_node in graph.find_nodes_by_type(&method_type)
-        .into_iter()
-        .chain(graph.find_nodes_by_type(&func_type).into_iter())
-    {
-        if parent_node.name != parent_method {
+    for edge in graph.outgoing_edges(parent_method_id) {
+        if edge.relation != Relation::parameter_to() {
             continue;
         }
-        for edge in graph.outgoing_edges(parent_node.id) {
-            if edge.relation != Relation::parameter_to() {
-                continue;
-            }
-            if let Some(param_node) = graph.get_node(edge.to) {
-                let pname = param_node.attributes.get("name").map(|s| s.as_str()).unwrap_or("");
-                if pname == var_name {
-                    return Some(edge.to);
-                }
+        if let Some(param_node) = graph.get_node(edge.to) {
+            let pname = param_node.attributes.get("name").map(|s| s.as_str()).unwrap_or("");
+            if pname == var_name {
+                return Some(edge.to);
             }
         }
     }

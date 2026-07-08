@@ -37,7 +37,7 @@ incremental = true
 executable = "java"
 output_format = "graph_fragments"
 args = [
-    "-jar", "$AUNI_PROJECT_ROOT/auni-java/build/libs/auni-java-cfg-worker-0.1.0.jar",
+    "-jar", "$AUNI_PROJECT_ROOT/auni-java/build/libs/auni-java-cfg-worker-0.1.0-all.jar",
 ]
 
 [executors.java_analyzer.environment]

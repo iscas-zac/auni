@@ -15,30 +15,6 @@ extern "C" {
 JNIEXPORT jint JNICALL Java_com_example_jni_NativeCalculator_add
   (JNIEnv *, jobject, jint, jint);
 
-/*
- * Class:     com_example_jni_NativeCalculator
- * Method:    multiply
- * Signature: (II)I
- */
-JNIEXPORT jint JNICALL Java_com_example_jni_NativeCalculator_multiply
-  (JNIEnv *, jobject, jint, jint);
-
-/*
- * Class:     com_example_jni_NativeCalculator
- * Method:    processString
- * Signature: (Ljava/lang/String;)Ljava/lang/String;
- */
-JNIEXPORT jstring JNICALL Java_com_example_jni_NativeCalculator_processString
-  (JNIEnv *, jobject, jstring);
-
-/*
- * Class:     com_example_jni_NativeCalculator
- * Method:    computeFactorial
- * Signature: (I)D
- */
-JNIEXPORT jdouble JNICALL Java_com_example_jni_NativeCalculator_computeFactorial
-  (JNIEnv *, jobject, jint);
-
 #ifdef __cplusplus
 }
 #endif

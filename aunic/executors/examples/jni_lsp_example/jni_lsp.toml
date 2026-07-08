@@ -26,10 +26,6 @@ edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "paramet
 name = "parse-nativecalc"
 source = "c-src/nativecalc.c"
 
-[[executors.c_clang_analyzer.tasks]]
-name = "parse-helper"
-source = "c-src/helper.cpp"
-
 [executors.java_analyzer]
 name = "java_analyzer"
 version = "0.1.0"
@@ -39,7 +35,7 @@ executable = "java"
 output_format = "graph_fragments"
 grpc_mode = true
 args = [
-    "-jar", "$AUNI_PROJECT_ROOT/auni-java/build/libs/auni-java-cfg-worker-0.1.0.jar",
+    "-jar", "$AUNI_PROJECT_ROOT/auni-java/build/libs/auni-java-cfg-worker-0.1.0-all.jar",
 ]
 
 [executors.java_analyzer.environment]
@@ -55,10 +51,6 @@ edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "paramet
 [[executors.java_analyzer.tasks]]
 name = "parse-NativeCalculator"
 source = "java-src/com/example/jni/NativeCalculator.java"
-
-[[executors.java_analyzer.tasks]]
-name = "parse-DataProcessor"
-source = "java-src/com/example/jni/DataProcessor.java"
 
 [executors.jni_linker]
 name = "jni_linker"

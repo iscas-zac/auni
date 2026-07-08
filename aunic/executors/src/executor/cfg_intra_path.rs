@@ -69,6 +69,7 @@ pub struct InstructionInfo {
     pub end_line: Option<u32>,
     pub end_column: Option<u32>,
     pub end_offset: Option<usize>,
+    pub attributes: std::collections::HashMap<String, String>,
 }
 
 /// 函数内 CFG 路径操作集
@@ -162,6 +163,7 @@ impl CfgIntraPath {
                             end_line: loc.map(|l| l.range.end.line),
                             end_column: loc.map(|l| l.range.end.column),
                             end_offset: loc.map(|l| l.range.end.offset),
+                            attributes: node.attributes.clone(),
                         });
                     }
                 }
@@ -371,13 +373,9 @@ impl CfgIntraPath {
     /// // BB 名 "some_block" (无 __BB) → "some_block"
     /// ```
     pub fn extract_func_prefix_from_bb_name(&self, graph: &Graph, bb_id: NodeId) -> Option<String> {
-        graph.get_node(bb_id).map(|n| {
-            let name = &n.name;
-            if let Some(pos) = name.find("__BB") {
-                name[..pos].to_string()
-            } else {
-                name.clone()
-            }
+        graph.get_node(bb_id).and_then(|n| {
+            n.attributes.get("function").cloned()
+                .or_else(|| Some(n.name.clone()))
         })
     }
 }
