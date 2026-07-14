@@ -13,6 +13,7 @@ pub mod graph;
 pub mod analysis_task;
 pub mod executor;
 pub mod cache;
+pub mod merge_strategy;
 
 pub use grpc_server::GrpcServer;
 pub use logger::init_logger;

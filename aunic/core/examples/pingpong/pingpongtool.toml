@@ -3,7 +3,6 @@ name = "pingpongtool"
 version = "1.0.0"
 executable = "java"
 args = ["-cp", "/home/zhangchi/auni/auni_pixi/auni-java/target/aunic-java-0.1.0.jar:/home/zhangchi/auni/auni_pixi/auni-java/target/lib/*", "com.aunic.examples.PingPongWorker"]
-working_directory = "."
 stop_method = "graceful"
 port_string = "--port={}"
 

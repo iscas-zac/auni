@@ -100,16 +100,17 @@ impl Executor for JniLinkerExecutor {
 
         let graph = context.blackboard.graph();
 
-        let method_nodes: Vec<(String, aunic::graph::NodeId)> = graph
-            .find_nodes_by_type(&NodeType::new("method"))
-            .into_iter()
-            .map(|n| (n.name.clone(), n.id))
-            .collect();
-
         let function_nodes: Vec<(String, aunic::graph::NodeId)> = graph
             .find_nodes_by_type(&NodeType::new("function"))
             .into_iter()
             .map(|n| (n.name.clone(), n.id))
+            .collect();
+
+        let method_nodes: Vec<(String, aunic::graph::NodeId)> = graph
+            .find_nodes_by_type(&NodeType::new("function"))
+            .into_iter()
+            .filter(|n| n.attributes.get("is_native").map(|v| v == "true").unwrap_or(false))
+            .map(|n| (n.attributes.get("signature").cloned().unwrap_or(n.name.clone()), n.id))
             .collect();
 
         let mut jni_edges_added = 0;

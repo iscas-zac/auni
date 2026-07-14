@@ -269,6 +269,8 @@ pub struct ExecutorTaskConfig {
     pub params: HashMap<String, String>,
     #[serde(default)]
     pub environment: EnvironmentConfig,
+    #[serde(default)]
+    pub merge_strategy: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -652,6 +654,7 @@ pub fn run_dag(
                     language: String::new(),
                     params: HashMap::new(),
                     environment: EnvironmentConfig::default(),
+                    merge_strategy: String::new(),
                 };
                 let context = TaskContext {
                     task_id: task_id.clone(),

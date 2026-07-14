@@ -3,6 +3,7 @@ use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_lo
 use tokio::sync::{mpsc, oneshot, broadcast};
 use tokio::time::{sleep, Duration};
 use std::sync::Arc;
+use std::path::PathBuf;
 
 #[tokio::main]
 async fn main() {
@@ -15,7 +16,9 @@ async fn main() {
     println!("Step 3: Orchestrator RESUMES tool_a with B1, tool_a computes A2");
     println!();
 
-    let worker_manager = WorkerManager::from_config(50053, "core/examples/yieldtool/yieldtool.toml")
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let config_path = manifest_dir.join("examples").join("yieldtool").join("yieldtool.toml");
+    let worker_manager = WorkerManager::from_config(50053, &config_path)
         .expect("Failed to load config");
 
     let (event_tx, event_rx) = mpsc::channel(32);

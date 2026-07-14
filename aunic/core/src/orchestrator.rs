@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use dashmap::DashMap;
 use std::collections::HashMap;
@@ -86,15 +87,15 @@ pub enum OrchestrationEvent {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FragmentNode {
-    pub id: String,
+    pub id: i64,
     pub node_type: String,
     pub attributes: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FragmentEdge {
-    pub from: String,
-    pub to: String,
+    pub from: i64,
+    pub to: i64,
     pub relation: String,
     pub confidence: String,
     pub attributes: HashMap<String, String>,
@@ -203,6 +204,9 @@ pub struct GlobalBlackboard {
     data: DashMap<String, String>,
     graph: Graph,
     node_name_to_id: DashMap<String, NodeId>,
+    semantic_key_to_id: DashMap<String, NodeId>,
+    next_local_offset: AtomicU64,
+    merge_strategy_registry: crate::merge_strategy::MergeStrategyRegistry,
     cache: Option<crate::cache::GraphCache>,
 }
 
@@ -212,6 +216,9 @@ impl GlobalBlackboard {
             data: DashMap::new(),
             graph: Graph::new(),
             node_name_to_id: DashMap::new(),
+            semantic_key_to_id: DashMap::new(),
+            next_local_offset: AtomicU64::new(1),
+            merge_strategy_registry: crate::merge_strategy::MergeStrategyRegistry::new(),
             cache: None,
         }
     }
@@ -223,10 +230,17 @@ impl GlobalBlackboard {
             data: DashMap::new(),
             graph: Graph::new(),
             node_name_to_id: DashMap::new(),
+            semantic_key_to_id: DashMap::new(),
+            next_local_offset: AtomicU64::new(1),
+            merge_strategy_registry: crate::merge_strategy::MergeStrategyRegistry::new(),
             cache: None,
         };
         bb.cache = Some(cache);
         bb
+    }
+
+    pub fn register_merge_strategy(&self, strategy: std::sync::Arc<dyn crate::merge_strategy::NodeMergeStrategy>) {
+        self.merge_strategy_registry.register(strategy);
     }
 
     /// Enable cache on an existing blackboard.
@@ -267,6 +281,7 @@ impl GlobalBlackboard {
         trace_id: &str,
         fragment_nodes: Vec<FragmentNode>,
         fragment_edges: Vec<FragmentEdge>,
+        merge_strategy_name: Option<&str>,
     ) -> (usize, usize) {
         let _timer = crate::perf::ScopeTimer::new(format!(
             "merge_fragment({} nodes, {} edges)",
@@ -275,22 +290,47 @@ impl GlobalBlackboard {
         let mut nodes_added = 0usize;
         let mut edges_added = 0usize;
 
+        let strategy = merge_strategy_name
+            .and_then(|name| self.merge_strategy_registry.get(name))
+            .unwrap_or_else(|| self.merge_strategy_registry.get_default());
+        log::info!(target: "aunic::orchestrator", "[merge_fragment] Using merge strategy '{}' for trace {}", strategy.name(), trace_id);
+
+        let offset = self.next_local_offset.fetch_add(1000000, Ordering::SeqCst);
+        log::info!(target: "aunic::orchestrator", "[merge_fragment] Assigned offset {} for trace {}", offset, trace_id);
+
+        let mut id_remap: HashMap<i64, String> = HashMap::new();
+
         for fnode in &fragment_nodes {
-            if let Some(existing_id) = self.node_name_to_id.get(&fnode.id).map(|r| *r) {
-                let new_type = NodeType::new(&fnode.node_type);
+            let adjusted_id = format!("{}", fnode.id + offset as i64);
+            id_remap.insert(fnode.id, adjusted_id.clone());
+
+            if let Some(semantic_key) = strategy.semantic_key(&fnode.node_type, &fnode.attributes) {
+                if let Some(existing_node_id) = self.semantic_key_to_id.get(&semantic_key).map(|r| *r) {
+                    log::debug!(target: "aunic::orchestrator", "[merge_fragment] Semantic match: {} -> existing node {}", semantic_key, existing_node_id.0);
+                    id_remap.insert(fnode.id, self.graph.get_node(existing_node_id).map(|n| n.name).unwrap_or(adjusted_id.clone()));
+
+                    if let Some(mut node) = self.graph.get_node(existing_node_id) {
+                        strategy.merge(&mut node, fnode);
+                        self.graph.update_node(node);
+                    }
+                    continue;
+                }
+            }
+
+            if let Some(existing_id) = self.node_name_to_id.get(&adjusted_id).map(|r| *r) {
                 if let Some(mut node) = self.graph.get_node(existing_id) {
-                    if node.node_type.as_str() == "unknown" && fnode.node_type != "unknown" {
-                        node.node_type = new_type;
-                    }
-                    for (k, v) in &fnode.attributes {
-                        node.attributes.insert(k.clone(), v.clone());
-                    }
+                    strategy.merge(&mut node, fnode);
                     self.graph.update_node(node);
                 }
+
+                if let Some(semantic_key) = strategy.semantic_key(&fnode.node_type, &fnode.attributes) {
+                    self.semantic_key_to_id.insert(semantic_key, existing_id);
+                }
             } else {
+                let node_name = fnode.attributes.get("name").cloned().unwrap_or_else(|| adjusted_id.clone());
                 let node_id = self.graph.create_node(
                     NodeType::new(&fnode.node_type),
-                    fnode.id.clone(),
+                    node_name,
                 );
                 if let Some(mut node) = self.graph.get_node(node_id) {
                     if let Some(loc) = Self::extract_location_from_attrs(&fnode.attributes) {
@@ -299,40 +339,49 @@ impl GlobalBlackboard {
                     for (k, v) in &fnode.attributes {
                         node.attributes.insert(k.clone(), v.clone());
                     }
+                    node.attributes.remove("name");
                     self.graph.update_node(node);
                 }
-                self.node_name_to_id.insert(fnode.id.clone(), node_id);
+                self.node_name_to_id.insert(adjusted_id.clone(), node_id);
+
+                if let Some(semantic_key) = strategy.semantic_key(&fnode.node_type, &fnode.attributes) {
+                    self.semantic_key_to_id.insert(semantic_key, node_id);
+                }
                 nodes_added += 1;
             }
         }
 
         for fedge in &fragment_edges {
-            // For `calls` edges, the target is always a function even if we
-            // don't know its full signature. Mark it as `function` rather
-            // than the generic `unknown` so downstream consumers can treat
-            // it as a callable.
             let inferred_to_type = if fedge.relation == "calls" { "function" } else { "unknown" };
             let inferred_from_type = if fedge.relation == "calls" { "function" } else { "unknown" };
 
-            let from_id = if self.node_name_to_id.contains_key(&fedge.from) {
-                *self.node_name_to_id.get(&fedge.from).unwrap()
-            } else if let Some(existing_id) = self.find_node_id_by_prefix(&format!("{}(", fedge.from)) {
-                self.node_name_to_id.insert(fedge.from.clone(), existing_id);
+            let from_adjusted = id_remap.get(&fedge.from).cloned().unwrap_or_else(|| {
+                format!("{}", fedge.from + offset as i64)
+            });
+
+            let to_adjusted = id_remap.get(&fedge.to).cloned().unwrap_or_else(|| {
+                format!("{}", fedge.to + offset as i64)
+            });
+
+            let from_id = if self.node_name_to_id.contains_key(&from_adjusted) {
+                *self.node_name_to_id.get(&from_adjusted).unwrap()
+            } else if let Some(existing_id) = self.find_node_id_by_prefix(&format!("{}(", from_adjusted)) {
+                self.node_name_to_id.insert(from_adjusted.clone(), existing_id);
                 existing_id
             } else {
-                let new_id = self.graph.create_node(NodeType::new(inferred_from_type), fedge.from.clone());
-                self.node_name_to_id.insert(fedge.from.clone(), new_id);
+                let new_id = self.graph.create_node(NodeType::new(inferred_from_type), from_adjusted.clone());
+                self.node_name_to_id.insert(from_adjusted.clone(), new_id);
                 new_id
             };
 
-            let to_id = if self.node_name_to_id.contains_key(&fedge.to) {
-                *self.node_name_to_id.get(&fedge.to).unwrap()
-            } else if let Some(existing_id) = self.find_node_id_by_prefix(&format!("{}(", fedge.to)) {
-                self.node_name_to_id.insert(fedge.to.clone(), existing_id);
+            let to_id = if self.node_name_to_id.contains_key(&to_adjusted) {
+                *self.node_name_to_id.get(&to_adjusted).unwrap()
+            } else if let Some(existing_id) = self.find_node_id_by_prefix(&format!("{}(", to_adjusted)) {
+                self.node_name_to_id.insert(to_adjusted.clone(), existing_id);
                 existing_id
             } else {
-                let new_id = self.graph.create_node(NodeType::new(inferred_to_type), fedge.to.clone());
-                self.node_name_to_id.insert(fedge.to.clone(), new_id);
+                let new_id = self.graph.create_node(NodeType::new(inferred_to_type), to_adjusted.clone());
+                self.node_name_to_id.insert(to_adjusted.clone(), new_id);
                 new_id
             };
 
@@ -344,7 +393,6 @@ impl GlobalBlackboard {
                 trace_id,
             );
 
-            // Skip duplicate edges (same from→to+relation)
             if self.graph.has_edge_with_relation(from_id, to_id, &relation) {
                 continue;
             }
@@ -996,8 +1044,10 @@ impl Orchestrator {
         let mut all_outputs = Vec::new();
         let mut provenance_map: HashMap<String, Provenance> = HashMap::new();
 
-        for level in dag.execution_order() {
+        for (level_idx, level) in dag.execution_order().iter().enumerate() {
+            log::info!(target: "auni::orchestrator", "[DAG] Level {}: {:?}", level_idx, level);
             for executor_name in level {
+                log::info!(target: "auni::orchestrator", "[DAG] Processing executor: {}", executor_name);
                 let executor = registry.get_mut(executor_name)
                     .ok_or_else(|| format!("Executor '{}' not found in registry", executor_name))?;
 
@@ -1013,6 +1063,7 @@ impl Orchestrator {
                 let tasks = task_configs.get(executor_name)
                     .cloned()
                     .unwrap_or_default();
+                log::info!(target: "auni::orchestrator", "[DAG] Executor {} has {} tasks", executor_name, tasks.len());
 
                 if tasks.is_empty() {
                     let resolved = executor_env.overlay(&EnvironmentConfig::default()).resolve();
@@ -1023,6 +1074,7 @@ impl Orchestrator {
                         language: String::new(),
                         params: HashMap::new(),
                         environment: EnvironmentConfig::default(),
+                        merge_strategy: String::new(),
                     };
                     let context = TaskContext {
                         task_id: task_id.clone(),
@@ -1117,7 +1169,7 @@ impl Orchestrator {
                 self.handle_task_yield(trace_id, yield_reason).await;
             }
             OrchestrationEvent::GraphFragmentReceived { worker_id, trace_id, nodes, edges } => {
-                let (n, e) = self.blackboard.merge_fragment(&trace_id, nodes, edges);
+                let (n, e) = self.blackboard.merge_fragment(&trace_id, nodes, edges, None);
                 log::info!(target: "aunic::orchestrator", "[GRAPH] Fragment from worker {} trace {}: +{} nodes, +{} edges", worker_id, trace_id, n, e);
                 let (total_nodes, total_edges) = self.blackboard.graph_stats();
                 let _ = self.outbound_tx.send(OutboundEvent::GraphFragmentReceived {

@@ -149,11 +149,17 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
     aunic::GraphFragment fragment;
     fragment.set_trace_id("clang-" + sourceFile);
 
-    size_t nextGlobalId = 1000000;
+    size_t nextGlobalId = 0;
+    std::map<std::string, size_t> funcSignatureToId;
+    std::map<std::string, size_t> externalCallTargetToId;
+    std::map<size_t, size_t> bbIdToGlobalId;
+    std::map<size_t, size_t> instrIdToGlobalId;
 
     for (const auto& func : state.functions) {
+        size_t funcId = nextGlobalId++;
+        funcSignatureToId[func.signature] = funcId;
         auto* node = fragment.add_nodes();
-        node->set_id(func.signature);
+        node->set_id(funcId);
         node->set_node_type(func.is_method ? "method" : "function");
         (*node->mutable_attributes())["name"] = func.name;
         (*node->mutable_attributes())["return_type"] = func.return_type;
@@ -179,7 +185,7 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
         for (size_t pi = 0; pi < func.parameters.size(); ++pi) {
             auto* pNode = fragment.add_nodes();
             size_t paramId = nextGlobalId++;
-            pNode->set_id(std::to_string(paramId));
+            pNode->set_id(paramId);
             pNode->set_node_type("parameter");
             (*pNode->mutable_attributes())["name"] = func.parameters[pi].first;
             (*pNode->mutable_attributes())["function"] = func.signature;
@@ -196,21 +202,25 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
 
         size_t cfgEntryId = nextGlobalId++;
         auto* cfgNode = fragment.add_nodes();
-        cfgNode->set_id(std::to_string(cfgEntryId));
+        cfgNode->set_id(cfgEntryId);
         cfgNode->set_node_type("cfg_entry");
         (*cfgNode->mutable_attributes())["function"] = func.signature;
         (*cfgNode->mutable_attributes())["entry_bb"] = std::to_string(func.entry_bb);
 
         for (const auto& bb : func.blocks) {
+            size_t bbGlobalId = nextGlobalId++;
+            bbIdToGlobalId[bb.id] = bbGlobalId;
             auto* bbNode = fragment.add_nodes();
-            bbNode->set_id(std::to_string(bb.id));
+            bbNode->set_id(bbGlobalId);
             bbNode->set_node_type("basic_block");
             (*bbNode->mutable_attributes())["label"] = bb.label;
             (*bbNode->mutable_attributes())["function"] = func.signature;
 
             for (const auto& instr : bb.instructions) {
+                size_t instrGlobalId = nextGlobalId++;
+                instrIdToGlobalId[instr.id] = instrGlobalId;
                 auto* instrNode = fragment.add_nodes();
-                instrNode->set_id(std::to_string(instr.id));
+                instrNode->set_id(instrGlobalId);
                 instrNode->set_node_type("instruction");
                 (*instrNode->mutable_attributes())["kind"] = instr.kind;
                 (*instrNode->mutable_attributes())["text"] = instr.text;
@@ -236,7 +246,7 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
         for (const auto& var : func.local_vars) {
             auto* varNode = fragment.add_nodes();
             size_t varId = nextGlobalId++;
-            varNode->set_id(std::to_string(varId));
+            varNode->set_id(varId);
             varNode->set_node_type("variable");
             (*varNode->mutable_attributes())["name"] = var.name;
             (*varNode->mutable_attributes())["type"] = var.type;
@@ -251,7 +261,8 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
 
         for (const auto& heap : func.heap_objects) {
             auto* heapNode = fragment.add_nodes();
-            heapNode->set_id(heap[0]);
+            size_t heapId = nextGlobalId++;
+            heapNode->set_id(heapId);
             heapNode->set_node_type("heap_object");
             (*heapNode->mutable_attributes())["type"] = heap[1];
             (*heapNode->mutable_attributes())["function"] = func.signature;
@@ -262,22 +273,23 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
         }
     }
 
-    nextGlobalId = 1000000;
+    nextGlobalId = 0;
 
     for (const auto& func : state.functions) {
+        size_t funcId = funcSignatureToId[func.signature];
         size_t cfgEntryId = nextGlobalId++;
 
         auto* edge = fragment.add_edges();
-        edge->set_from(func.signature);
-        edge->set_to(std::to_string(cfgEntryId));
+        edge->set_from(funcId);
+        edge->set_to(cfgEntryId);
         edge->set_relation("contains");
         edge->set_confidence("accurate");
 
         for (size_t pi = 0; pi < func.parameters.size(); ++pi) {
             size_t paramId = nextGlobalId++;
             auto* e = fragment.add_edges();
-            e->set_from(func.signature);
-            e->set_to(std::to_string(paramId));
+            e->set_from(funcId);
+            e->set_to(paramId);
             e->set_relation("parameter_to");
             e->set_confidence("accurate");
         }
@@ -286,8 +298,13 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
             size_t varId = nextGlobalId++;
             if (var.defining_instr_id != 0) {
                 auto* e = fragment.add_edges();
-                e->set_from(std::to_string(varId));
-                e->set_to(std::to_string(var.defining_instr_id));
+                e->set_from(varId);
+                auto instrIt = instrIdToGlobalId.find(var.defining_instr_id);
+                if (instrIt != instrIdToGlobalId.end()) {
+                    e->set_to(instrIt->second);
+                } else {
+                    e->set_to(var.defining_instr_id);
+                }
                 e->set_relation("defined_at");
                 e->set_confidence("accurate");
             }
@@ -298,25 +315,45 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
         for (const auto& param : func.parameters) knownVars.insert(param.first);
 
         for (const auto& bb : func.blocks) {
+            size_t bbGlobalId = bbIdToGlobalId[bb.id];
             auto* e = fragment.add_edges();
-            e->set_from(std::to_string(cfgEntryId));
-            e->set_to(std::to_string(bb.id));
+            e->set_from(cfgEntryId);
+            e->set_to(bbGlobalId);
             e->set_relation("contains");
             e->set_confidence("accurate");
 
             for (size_t idx = 0; idx < bb.instructions.size(); ++idx) {
                 const auto& instr = bb.instructions[idx];
+                size_t instrGlobalId = instrIdToGlobalId[instr.id];
 
                 auto* e2 = fragment.add_edges();
-                e2->set_from(std::to_string(bb.id));
-                e2->set_to(std::to_string(instr.id));
+                e2->set_from(bbGlobalId);
+                e2->set_to(instrGlobalId);
                 e2->set_relation("contains");
                 e2->set_confidence("accurate");
 
                 if (instr.kind == "call" && !instr.call_target.empty()) {
+                    size_t targetId = 0;
+                    auto it = funcSignatureToId.find(instr.call_target);
+                    if (it != funcSignatureToId.end()) {
+                        targetId = it->second;
+                    } else {
+                        auto extIt = externalCallTargetToId.find(instr.call_target);
+                        if (extIt != externalCallTargetToId.end()) {
+                            targetId = extIt->second;
+                        } else {
+                            targetId = nextGlobalId++;
+                            externalCallTargetToId[instr.call_target] = targetId;
+                            auto* extNode = fragment.add_nodes();
+                            extNode->set_id(targetId);
+                            extNode->set_node_type("function");
+                            (*extNode->mutable_attributes())["name"] = instr.call_target;
+                            (*extNode->mutable_attributes())["accuracy"] = "may";
+                        }
+                    }
                     auto* e3 = fragment.add_edges();
-                    e3->set_from(std::to_string(instr.id));
-                    e3->set_to(instr.call_target);
+                    e3->set_from(instrGlobalId);
+                    e3->set_to(targetId);
                     e3->set_relation("calls");
                     e3->set_confidence("may");
 
@@ -328,8 +365,8 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
                         argText = argText.substr(s, e - s + 1);
                         if (isSimpleIdentifier(argText)) {
                             auto* e4 = fragment.add_edges();
-                            e4->set_from(std::to_string(instr.id));
-                            e4->set_to(instr.call_target);
+                            e4->set_from(instrGlobalId);
+                            e4->set_to(targetId);
                             e4->set_relation("argument_to");
                             e4->set_confidence("may");
                             (*e4->mutable_attributes())["arg_index"] = std::to_string(ai);
@@ -340,16 +377,16 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
 
                 if (instr.kind == "new" && !instr.new_type.empty()) {
                     auto* e3 = fragment.add_edges();
-                    e3->set_from(std::to_string(instr.id));
-                    e3->set_to(std::to_string(instr.id));
+                    e3->set_from(instrGlobalId);
+                    e3->set_to(instrGlobalId);
                     e3->set_relation("points_to");
                     e3->set_confidence("accurate");
                 }
 
                 if (instr.kind == "assign" && !instr.assigned_var.empty()) {
                     auto* e3 = fragment.add_edges();
-                    e3->set_from(std::to_string(instr.id));
-                    e3->set_to(std::to_string(instr.id));
+                    e3->set_from(instrGlobalId);
+                    e3->set_to(instrGlobalId);
                     e3->set_relation("assigns");
                     e3->set_confidence("accurate");
 
@@ -358,9 +395,27 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
                         for (size_t pi = idx; pi > 0; pi--) {
                             const auto& prev = bb.instructions[pi - 1];
                             if (prev.kind == "call" && !prev.call_target.empty()) {
+                                size_t returnFromId = 0;
+                                auto it = funcSignatureToId.find(prev.call_target);
+                                if (it != funcSignatureToId.end()) {
+                                    returnFromId = it->second;
+                                } else {
+                                    auto extIt = externalCallTargetToId.find(prev.call_target);
+                                    if (extIt != externalCallTargetToId.end()) {
+                                        returnFromId = extIt->second;
+                                    } else {
+                                        returnFromId = nextGlobalId++;
+                                        externalCallTargetToId[prev.call_target] = returnFromId;
+                                        auto* extNode = fragment.add_nodes();
+                                        extNode->set_id(returnFromId);
+                                        extNode->set_node_type("function");
+                                        (*extNode->mutable_attributes())["name"] = prev.call_target;
+                                        (*extNode->mutable_attributes())["accuracy"] = "may";
+                                    }
+                                }
                                 auto* e4 = fragment.add_edges();
-                                e4->set_from(prev.call_target);
-                                e4->set_to(std::to_string(instr.id));
+                                e4->set_from(returnFromId);
+                                e4->set_to(instrGlobalId);
                                 e4->set_relation("returns_to");
                                 e4->set_confidence("may");
                                 break;
@@ -370,9 +425,11 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
 
                     auto it = g_newInstrForAssign.find(instr.id);
                     if (it != g_newInstrForAssign.end()) {
+                        auto newInstrIt = instrIdToGlobalId.find(it->second);
+                        size_t newInstrGlobalId = newInstrIt != instrIdToGlobalId.end() ? newInstrIt->second : it->second;
                         auto* e4 = fragment.add_edges();
-                        e4->set_from(std::to_string(instr.id));
-                        e4->set_to(std::to_string(it->second));
+                        e4->set_from(instrGlobalId);
+                        e4->set_to(newInstrGlobalId);
                         e4->set_relation("bridge");
                         e4->set_confidence("accurate");
                     }
@@ -383,8 +440,8 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
                     for (const auto& usedName : instr.used_vars) {
                         if (knownVars.count(usedName) && seen.insert(usedName).second) {
                             auto* e3 = fragment.add_edges();
-                            e3->set_from(std::to_string(instr.id));
-                            e3->set_to(std::to_string(instr.id));
+                            e3->set_from(instrGlobalId);
+                            e3->set_to(instrGlobalId);
                             e3->set_relation("use");
                             e3->set_confidence("accurate");
                             (*e3->mutable_attributes())["var_name"] = usedName;
@@ -395,23 +452,26 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
 
             if (bb.terminator_type == "jump") {
                 auto* e = fragment.add_edges();
-                e->set_from(std::to_string(bb.id));
-                e->set_to(std::to_string(bb.terminator_jump_target));
+                e->set_from(bbGlobalId);
+                size_t jumpTargetGlobalId = bbIdToGlobalId[bb.terminator_jump_target];
+                e->set_to(jumpTargetGlobalId);
                 e->set_relation("control_flow");
                 e->set_confidence("accurate");
                 (*e->mutable_attributes())["branch"] = "unconditional";
             } else if (bb.terminator_type == "branch") {
                 auto* e = fragment.add_edges();
-                e->set_from(std::to_string(bb.id));
-                e->set_to(std::to_string(bb.terminator_true_bb));
+                e->set_from(bbGlobalId);
+                size_t trueTargetGlobalId = bbIdToGlobalId[bb.terminator_true_bb];
+                e->set_to(trueTargetGlobalId);
                 e->set_relation("control_flow");
                 e->set_confidence("accurate");
                 (*e->mutable_attributes())["branch"] = "true";
                 (*e->mutable_attributes())["condition"] = bb.terminator_condition;
 
                 auto* e2 = fragment.add_edges();
-                e2->set_from(std::to_string(bb.id));
-                e2->set_to(std::to_string(bb.terminator_false_bb));
+                e2->set_from(bbGlobalId);
+                size_t falseTargetGlobalId = bbIdToGlobalId[bb.terminator_false_bb];
+                e2->set_to(falseTargetGlobalId);
                 e2->set_relation("control_flow");
                 e2->set_confidence("accurate");
                 (*e2->mutable_attributes())["branch"] = "false";
@@ -421,17 +481,36 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
 
         for (const auto& call : func.calls) {
             auto* e = fragment.add_edges();
-            e->set_from(func.signature);
-            e->set_to(call);
+            e->set_from(funcId);
+            size_t callToId = 0;
+            auto it = funcSignatureToId.find(call);
+            if (it != funcSignatureToId.end()) {
+                callToId = it->second;
+            } else {
+                auto extIt = externalCallTargetToId.find(call);
+                if (extIt != externalCallTargetToId.end()) {
+                    callToId = extIt->second;
+                } else {
+                    callToId = nextGlobalId++;
+                    externalCallTargetToId[call] = callToId;
+                    auto* extNode = fragment.add_nodes();
+                    extNode->set_id(callToId);
+                    extNode->set_node_type("function");
+                    (*extNode->mutable_attributes())["name"] = call;
+                    (*extNode->mutable_attributes())["accuracy"] = "may";
+                }
+            }
+            e->set_to(callToId);
             e->set_relation("calls");
             e->set_confidence("may");
         }
     }
 
     std::chrono::system_clock::time_point deadline =
-        std::chrono::system_clock::now() + std::chrono::seconds(10);
+        std::chrono::system_clock::now() + std::chrono::seconds(2);
 
     grpc::ClientContext context;
+    context.set_deadline(deadline);
     auto stream = stub->ConnectWorker(&context);
 
     aunic::WorkerMessage msg;
@@ -439,8 +518,7 @@ static bool sendViaGrpc(const ParseState& state, int grpcPort, const std::string
     msg.mutable_fragment()->CopyFrom(fragment);
     stream->Write(msg);
 
-    aunic::OrchestrationMessage response;
-    while (stream->Read(&response)) {}
+    stream->WritesDone();
 
     auto status = stream->Finish();
     if (!status.ok() && status.error_code() != grpc::StatusCode::DEADLINE_EXCEEDED) {
@@ -457,7 +535,7 @@ static void outputJson(const ParseState& state, const std::string& outputFile) {
     ss << "\"nodes\":[";
 
     bool firstNode = true;
-    size_t nextGlobalId = 1000000;
+    size_t nextGlobalId = 0;
 
     for (const auto& func : state.functions) {
         if (!firstNode) ss << ",";
@@ -583,7 +661,7 @@ static void outputJson(const ParseState& state, const std::string& outputFile) {
         ss << ",\"to\":\"" << escapeJson(to) << "\"";
     };
 
-    nextGlobalId = 1000000;
+    nextGlobalId = 0;
 
     for (const auto& func : state.functions) {
         size_t cfgEntryId = nextGlobalId++;

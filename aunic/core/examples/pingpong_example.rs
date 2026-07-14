@@ -2,6 +2,7 @@ use aunic::{WorkerManager, Orchestrator, GrpcServer, OrchestrationEvent, init_lo
 
 use tokio::sync::{mpsc, oneshot, broadcast};
 use tokio::time::{sleep, Duration, timeout};
+use std::path::PathBuf;
 
 #[tokio::main]
 async fn main() {
@@ -9,7 +10,9 @@ async fn main() {
 
     println!("Testing Scheduler with pingpong tool...");
 
-    let worker_manager = WorkerManager::from_config(50051, "examples/pingpong/pingpongtool.toml")
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let config_path = manifest_dir.join("examples").join("pingpong").join("pingpongtool.toml");
+    let worker_manager = WorkerManager::from_config(50051, &config_path)
         .expect("Failed to load config");
 
     let (event_tx, event_rx) = mpsc::channel(32);

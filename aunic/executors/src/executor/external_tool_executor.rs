@@ -21,7 +21,7 @@ struct WorkerGraphOutput {
 
 #[derive(Debug, Clone, serde::Deserialize)]
 struct WorkerNode {
-    id: String,
+    id: i64,
     #[serde(rename = "type")]
     node_type: String,
     #[serde(default)]
@@ -41,7 +41,7 @@ struct WorkerNode {
     #[serde(default)]
     function: Option<String>,
     #[serde(default)]
-    entry_bb: Option<String>,
+    entry_bb: Option<i64>,
     #[serde(default)]
     start_line: Option<u32>,
     #[serde(default)]
@@ -58,8 +58,8 @@ struct WorkerNode {
 
 #[derive(Debug, Clone, serde::Deserialize)]
 struct WorkerEdge {
-    from: String,
-    to: String,
+    from: i64,
+    to: i64,
     relation: String,
     confidence: String,
     #[serde(default)]
@@ -282,8 +282,8 @@ impl ExternalToolExecutor {
             if let Some(ref func) = wn.function {
                 attrs.insert("function".to_string(), func.clone());
             }
-            if let Some(ref entry_bb) = wn.entry_bb {
-                attrs.insert("entry_bb".to_string(), entry_bb.clone());
+            if let Some(entry_bb) = wn.entry_bb {
+                attrs.insert("entry_bb".to_string(), entry_bb.to_string());
             }
             if let Some(sl) = wn.start_line {
                 attrs.insert("start_line".to_string(), sl.to_string());
@@ -307,7 +307,7 @@ impl ExternalToolExecutor {
             }
 
             nodes.push(FragmentNode {
-                id: wn.id.clone(),
+                id: wn.id,
                 node_type: wn.node_type.clone(),
                 attributes: attrs,
             });
@@ -325,8 +325,8 @@ impl ExternalToolExecutor {
             }
 
             edges.push(FragmentEdge {
-                from: we.from.clone(),
-                to: we.to.clone(),
+                from: we.from,
+                to: we.to,
                 relation: we.relation.clone(),
                 confidence: we.confidence.clone(),
                 attributes: attrs,
@@ -425,6 +425,10 @@ impl Executor for ExternalToolExecutor {
             command.arg(format!("--grpc-port={}", self.grpc_port));
         }
 
+        // Debug: log the full command line
+        let cmd_args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        log::info!(target: "aunic::executor", "[{}] Full command: {} {:?}", context.task_config.name, self.executable, cmd_args);
+
         let command_str = format!("{} {}", self.executable, self.args.join(" "));
 
         // In gRPC mode, the external tool sends fragments via gRPC instead of stdout.
@@ -487,10 +491,16 @@ impl Executor for ExternalToolExecutor {
                     if self.output_format == OutputFormat::GraphFragments {
                         match Self::parse_graph_fragments(&stdout, &context.task_id) {
                             Ok((nodes, edges)) => {
+                                let merge_strategy = if context.task_config.merge_strategy.is_empty() {
+                                    None
+                                } else {
+                                    Some(context.task_config.merge_strategy.as_str())
+                                };
                                 let (nodes_added, edges_added) = context.blackboard.merge_fragment(
                                     &context.task_id,
                                     nodes,
                                     edges,
+                                    merge_strategy,
                                 );
 
                                 if !context.task_config.source.is_empty() {

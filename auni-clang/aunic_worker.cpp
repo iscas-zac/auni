@@ -170,4 +170,10 @@ void AunicWorkerBase::shutdown() {
     }
 }
 
+void TaskContext::sendGraphFragment(const std::vector<Node>& nodes, const std::vector<Edge>& edges) {
+    if (worker_) {
+        worker_->sendGraphFragment(trace_id_, nodes, edges);
+    }
+}
+
 } // namespace aunic

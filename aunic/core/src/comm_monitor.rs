@@ -155,8 +155,8 @@ fn format_worker_message(worker_id: &str, msg: &crate::pb::WorkerMessage) -> Str
             }
             Payload::Fragment(fragment) => {
                 let node_summary = fragment.nodes.iter()
-                    .map(|n| format!("{{id={}, type={}, attrs={}}}", 
-                        n.id, n.node_type, n.attributes.len()))
+                    .map(|n| format!("{{id={}, name={}, type={}, attrs={}}}", 
+                        n.id, n.attributes.get("name").unwrap_or(&"".to_string()).to_string(), n.node_type, n.attributes.len()))
                     .collect::<Vec<_>>()
                     .join(", ");
                 

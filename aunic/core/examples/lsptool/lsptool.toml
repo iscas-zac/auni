@@ -2,8 +2,7 @@
 name = "document_analyzer"
 version = "1.0.0"
 executable = "pixi"
-args = ["run", "--manifest-path", "/home/zhangchi/auni/auni_pixi/pixi.toml", "python", "-u", "/home/zhangchi/auni/auni_pixi/aunic/examples/lsptool/document_analyzer.py"]
-working_directory = "."
+args = ["run", "--manifest-path", "/home/zhangchi/auni/auni_pixi/pixi.toml", "python", "-u", "/home/zhangchi/auni/auni_pixi/aunic/core/examples/lsptool/document_analyzer.py"]
 stop_method = "graceful"
 port_string = "--port={}"
 

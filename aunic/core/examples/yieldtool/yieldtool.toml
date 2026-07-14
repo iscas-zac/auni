@@ -2,8 +2,7 @@
 name = "tool_a"
 version = "1.0.0"
 executable = "python"
-args = ["-u", "core/examples/yieldtool/tool_a.py"]
-working_directory = "."
+args = ["-u", "tool_a.py"]
 stop_method = "graceful"
 port_string = "--port={}"
 
@@ -17,8 +16,7 @@ params = ["context"]
 name = "tool_b"
 version = "1.0.0"
 executable = "python"
-args = ["-u", "core/examples/yieldtool/tool_b.py"]
-working_directory = "."
+args = ["-u", "tool_b.py"]
 stop_method = "graceful"
 port_string = "--port={}"
 

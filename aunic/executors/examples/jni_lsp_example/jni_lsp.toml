@@ -7,9 +7,8 @@ executable = "$AUNI_PROJECT_ROOT/auni-clang/build/auni-clang-worker"
 output_format = "graph_fragments"
 grpc_mode = true
 args = [
-    "-I", "$CONDA_PREFIX/lib/clang/22/include",
-    "-I", "$CONDA_PREFIX/lib/jvm/include",
-    "-I", "$CONDA_PREFIX/lib/jvm/include/linux",
+    "-I", "/usr/lib/jvm/java-17-openjdk-amd64/include",
+    "-I", "/usr/lib/jvm/java-17-openjdk-amd64/include/linux",
 ]
 
 [executors.c_clang_analyzer.environment]
@@ -19,8 +18,8 @@ env_inherit = ["AUNI_PROJECT_ROOT", "CONDA_PREFIX"]
 source = { name = "source", type = { SourceCode = { languages = ["c", "cpp"] } } }
 
 [executors.c_clang_analyzer.outputs]
-nodes = { name = "nodes", type = { GraphNodes = { node_types = ["function", "method", "basic_block", "instruction", "cfg_entry"] } } }
-edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to", "contains", "control_flow"] } } }
+nodes = { name = "nodes", type = { GraphNodes = { node_types = ["function", "variable", "identifier", "basic_block", "instruction", "cfg_entry"] } } }
+edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to", "contains", "control_flow", "ref", "dataflow", "assign_to", "argument_to", "defined_at", "return_to"] } } }
 
 [[executors.c_clang_analyzer.tasks]]
 name = "parse-nativecalc"
@@ -45,8 +44,8 @@ env_inherit = ["AUNI_PROJECT_ROOT"]
 source = { name = "source", type = { SourceCode = { languages = ["java"] } } }
 
 [executors.java_analyzer.outputs]
-nodes = { name = "nodes", type = { GraphNodes = { node_types = ["method", "basic_block", "instruction", "cfg_entry"] } } }
-edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to", "contains", "control_flow"] } } }
+nodes = { name = "nodes", type = { GraphNodes = { node_types = ["function", "variable", "identifier", "basic_block", "instruction", "cfg_entry"] } } }
+edges = { name = "edges", type = { GraphEdges = { relations = ["calls", "parameter_to", "contains", "control_flow", "ref", "dataflow", "assign_to", "argument_to", "defined_at", "return_to"] } } }
 
 [[executors.java_analyzer.tasks]]
 name = "parse-NativeCalculator"
@@ -59,8 +58,10 @@ type = "jni_linker"
 incremental = true
 
 [executors.jni_linker.inputs]
-methods = { name = "methods", type = { GraphNodes = { node_types = ["method"] } }, from = "java_analyzer" }
+methods = { name = "methods", type = { GraphNodes = { node_types = ["function"] } }, from = "java_analyzer" }
 functions = { name = "functions", type = { GraphNodes = { node_types = ["function"] } }, from = "c_clang_analyzer" }
+variables = { name = "variables", type = { GraphNodes = { node_types = ["variable"] } }, from = "java_analyzer" }
+identifiers = { name = "identifiers", type = { GraphNodes = { node_types = ["identifier"] } }, from = "java_analyzer" }
 
 [executors.jni_linker.outputs]
 jni_edges = { name = "jni_edges", type = { GraphEdges = { relations = ["jni_bridge"] } } }

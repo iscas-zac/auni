@@ -106,8 +106,30 @@ impl FunctionCfg {
         let mut nodes = Vec::new();
         let mut edges = Vec::new();
 
-        // No cfg_entry pseudo-node: function directly contains basic blocks.
-        // Entry/exit blocks are marked with entry_of/exit_of edges.
+        let mut next_id: i64 = 0;
+        let mut bb_local_to_global: HashMap<u64, i64> = HashMap::new();
+
+        let function_id = next_id;
+        next_id += 1;
+
+        let mut func_attrs = HashMap::new();
+        func_attrs.insert("tool".to_string(), tool.to_string());
+        func_attrs.insert("name".to_string(), self.function_name.clone());
+        func_attrs.insert("signature".to_string(), self.function_signature.clone());
+        if let Some(ref sf) = self.source_file {
+            func_attrs.insert("source".to_string(), sf.clone());
+        }
+        if let Some(ref loc) = self.location {
+            func_attrs.insert("start_line".to_string(), loc.range.start.line.to_string());
+            func_attrs.insert("start_column".to_string(), loc.range.start.column.to_string());
+            func_attrs.insert("end_line".to_string(), loc.range.end.line.to_string());
+            func_attrs.insert("end_column".to_string(), loc.range.end.column.to_string());
+        }
+        nodes.push(FragmentNode {
+            id: function_id,
+            node_type: "function".to_string(),
+            attributes: func_attrs,
+        });
 
         for (bb_id, bb) in &self.blocks {
             let mut bb_attrs = HashMap::new();
@@ -121,16 +143,18 @@ impl FunctionCfg {
                 bb_attrs.insert(k.clone(), v.clone());
             }
 
+            let bb_global_id = next_id;
+            next_id += 1;
+            bb_local_to_global.insert(*bb_id, bb_global_id);
             nodes.push(FragmentNode {
-                id: bb_id.to_string(),
+                id: bb_global_id,
                 node_type: "basic_block".to_string(),
                 attributes: bb_attrs,
             });
 
-            // Function contains basic block
             edges.push(FragmentEdge {
-                from: self.function_signature.clone(),
-                to: bb_id.to_string(),
+                from: function_id,
+                to: bb_global_id,
                 relation: "contains".to_string(),
                 confidence: "accurate".to_string(),
                 attributes: {
@@ -140,11 +164,10 @@ impl FunctionCfg {
                 },
             });
 
-            // Mark entry block with entry_of edge (bb → function)
             if *bb_id == self.entry_bb {
                 edges.push(FragmentEdge {
-                    from: bb_id.to_string(),
-                    to: self.function_signature.clone(),
+                    from: bb_global_id,
+                    to: function_id,
                     relation: "entry_of".to_string(),
                     confidence: "accurate".to_string(),
                     attributes: {
@@ -155,7 +178,6 @@ impl FunctionCfg {
                 });
             }
 
-            // Mark exit blocks with exit_of edge (bb → function)
             let is_exit = match &bb.terminator {
                 Terminator::Return(_) => true,
                 Terminator::Unreachable => true,
@@ -164,8 +186,8 @@ impl FunctionCfg {
             };
             if is_exit {
                 edges.push(FragmentEdge {
-                    from: bb_id.to_string(),
-                    to: self.function_signature.clone(),
+                    from: bb_global_id,
+                    to: function_id,
                     relation: "exit_of".to_string(),
                     confidence: "accurate".to_string(),
                     attributes: {
@@ -176,8 +198,9 @@ impl FunctionCfg {
                 });
             }
 
-            // Basic block contains instructions
             for instr in &bb.instructions {
+                let instr_global_id = next_id;
+                next_id += 1;
                 let mut instr_attrs = HashMap::new();
                 instr_attrs.insert("tool".to_string(), tool.to_string());
                 instr_attrs.insert("kind".to_string(), format!("{:?}", instr.kind).to_lowercase());
@@ -201,14 +224,14 @@ impl FunctionCfg {
                 }
 
                 nodes.push(FragmentNode {
-                    id: instr.id.to_string(),
+                    id: instr_global_id,
                     node_type: "instruction".to_string(),
                     attributes: instr_attrs,
                 });
 
                 edges.push(FragmentEdge {
-                    from: bb_id.to_string(),
-                    to: instr.id.to_string(),
+                    from: bb_global_id,
+                    to: instr_global_id,
                     relation: "contains".to_string(),
                     confidence: "accurate".to_string(),
                     attributes: {
@@ -220,9 +243,21 @@ impl FunctionCfg {
 
                 if instr.kind == InstructionKind::Call {
                     let callee = instr.properties.get("callee").cloned().unwrap_or_else(|| instr.text.clone());
+                    let callee_id = next_id;
+                    next_id += 1;
+                    nodes.push(FragmentNode {
+                        id: callee_id,
+                        node_type: "function".to_string(),
+                        attributes: {
+                            let mut a = HashMap::new();
+                            a.insert("name".to_string(), callee.clone());
+                            a.insert("accuracy".to_string(), "may".to_string());
+                            a
+                        },
+                    });
                     edges.push(FragmentEdge {
-                        from: instr.id.to_string(),
-                        to: callee,
+                        from: instr_global_id,
+                        to: callee_id,
                         relation: "calls".to_string(),
                         confidence: "may".to_string(),
                         attributes: {
@@ -234,13 +269,11 @@ impl FunctionCfg {
                 }
             }
 
-            // Control flow edges between basic blocks
-            // Use specialized relation types instead of generic "control_flow" + branch attribute
             match &bb.terminator {
                 Terminator::Jump(target) => {
                     edges.push(FragmentEdge {
-                        from: bb_id.to_string(),
-                        to: target.to_string(),
+                        from: bb_global_id,
+                        to: bb_local_to_global.get(target).copied().unwrap_or(*target as i64),
                         relation: "cf_unconditional".to_string(),
                         confidence: "accurate".to_string(),
                         attributes: {
@@ -252,8 +285,8 @@ impl FunctionCfg {
                 }
                 Terminator::Branch { condition, true_bb, false_bb } => {
                     edges.push(FragmentEdge {
-                        from: bb_id.to_string(),
-                        to: true_bb.to_string(),
+                        from: bb_global_id,
+                        to: bb_local_to_global.get(true_bb).copied().unwrap_or(*true_bb as i64),
                         relation: "cf_true".to_string(),
                         confidence: "accurate".to_string(),
                         attributes: {
@@ -264,8 +297,8 @@ impl FunctionCfg {
                         },
                     });
                     edges.push(FragmentEdge {
-                        from: bb_id.to_string(),
-                        to: false_bb.to_string(),
+                        from: bb_global_id,
+                        to: bb_local_to_global.get(false_bb).copied().unwrap_or(*false_bb as i64),
                         relation: "cf_false".to_string(),
                         confidence: "accurate".to_string(),
                         attributes: {
@@ -279,8 +312,8 @@ impl FunctionCfg {
                 Terminator::Switch { expr, cases, default } => {
                     for (value, target) in cases {
                         edges.push(FragmentEdge {
-                            from: bb_id.to_string(),
-                            to: target.to_string(),
+                            from: bb_global_id,
+                            to: bb_local_to_global.get(target).copied().unwrap_or(*target as i64),
                             relation: "cf_switch".to_string(),
                             confidence: "accurate".to_string(),
                             attributes: {
@@ -294,8 +327,8 @@ impl FunctionCfg {
                     }
                     if let Some(def_target) = default {
                         edges.push(FragmentEdge {
-                            from: bb_id.to_string(),
-                            to: def_target.to_string(),
+                            from: bb_global_id,
+                            to: bb_local_to_global.get(def_target).copied().unwrap_or(*def_target as i64),
                             relation: "cf_default".to_string(),
                             confidence: "accurate".to_string(),
                             attributes: {
@@ -310,8 +343,8 @@ impl FunctionCfg {
                 Terminator::Return(_) | Terminator::Unreachable => {}
                 Terminator::Throw { exception_type } => {
                     edges.push(FragmentEdge {
-                        from: bb_id.to_string(),
-                        to: self.function_signature.clone(),
+                        from: bb_global_id,
+                        to: function_id,
                         relation: "throws".to_string(),
                         confidence: "may".to_string(),
                         attributes: {
@@ -323,9 +356,21 @@ impl FunctionCfg {
                     });
                 }
                 Terminator::CallReturn { target, return_bb } => {
+                    let target_id = next_id;
+                    next_id += 1;
+                    nodes.push(FragmentNode {
+                        id: target_id,
+                        node_type: "function".to_string(),
+                        attributes: {
+                            let mut a = HashMap::new();
+                            a.insert("name".to_string(), target.clone());
+                            a.insert("accuracy".to_string(), "may".to_string());
+                            a
+                        },
+                    });
                     edges.push(FragmentEdge {
-                        from: bb_id.to_string(),
-                        to: target.clone(),
+                        from: bb_global_id,
+                        to: target_id,
                         relation: "calls".to_string(),
                         confidence: "may".to_string(),
                         attributes: {
@@ -335,8 +380,8 @@ impl FunctionCfg {
                         },
                     });
                     edges.push(FragmentEdge {
-                        from: bb_id.to_string(),
-                        to: return_bb.to_string(),
+                        from: bb_global_id,
+                        to: bb_local_to_global.get(return_bb).copied().unwrap_or(*return_bb as i64),
                         relation: "cf_return_from_call".to_string(),
                         confidence: "accurate".to_string(),
                         attributes: {

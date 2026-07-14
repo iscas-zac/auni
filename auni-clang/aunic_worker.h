@@ -2,6 +2,7 @@
 
 #include "generated/aunic.grpc.pb.h"
 #include <grpcpp/grpcpp.h>
+#include <grpcpp/channel.h>
 
 #include <string>
 #include <vector>
@@ -85,15 +86,17 @@ public:
     void debug(const std::string& message) { log("DEBUG", message); }
 };
 
+class AunicWorkerBase;
+
 class TaskContext {
 private:
-    class AunicWorkerBase& worker_;
+    AunicWorkerBase* worker_;
     std::string trace_id_;
     std::shared_ptr<WorkerLogger> logger_;
 
 public:
-    TaskContext(class AunicWorkerBase& worker, const std::string& traceId, std::shared_ptr<WorkerLogger> logger)
-        : worker_(worker), trace_id_(traceId), logger_(logger) {}
+    TaskContext(AunicWorkerBase& worker, const std::string& traceId, std::shared_ptr<WorkerLogger> logger)
+        : worker_(&worker), trace_id_(traceId), logger_(logger) {}
 
     const std::string& getTraceId() const { return trace_id_; }
     std::shared_ptr<WorkerLogger> getLogger() const { return logger_; }
@@ -102,9 +105,7 @@ public:
     void logWarn(const std::string& message) { logger_->warn("[trace=" + trace_id_ + "] " + message); }
     void logError(const std::string& message) { logger_->error("[trace=" + trace_id_ + "] " + message); }
 
-    void sendGraphFragment(const std::vector<Node>& nodes, const std::vector<Edge>& edges) {
-        worker_.sendGraphFragment(trace_id_, nodes, edges);
-    }
+    void sendGraphFragment(const std::vector<Node>& nodes, const std::vector<Edge>& edges);
 };
 
 class TaskHandler {
@@ -127,7 +128,7 @@ protected:
     std::vector<std::unique_ptr<TaskHandler>> handlers_;
 
 private:
-    std::unique_ptr<grpc::ManagedChannel> channel_;
+    std::shared_ptr<grpc::Channel> channel_;
     std::unique_ptr<AnalysisOrchestrator::Stub> stub_;
     std::unique_ptr<grpc::ClientReaderWriter<WorkerMessage, OrchestrationMessage>> stream_;
     std::atomic<bool> running_{false};

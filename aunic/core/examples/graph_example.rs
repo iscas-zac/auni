@@ -16,7 +16,8 @@ async fn main() {
     println!("- Blackboard should reassemble them into a complete graph");
     println!();
 
-    let example_dir = PathBuf::from("examples/graph_example");
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let example_dir = manifest_dir.join("examples").join("graph_example");
     let jar_path = example_dir.join("graph-example.jar");
 
     if !jar_path.exists() {
@@ -28,7 +29,8 @@ async fn main() {
         }
     }
 
-    let worker_manager = WorkerManager::from_config(50055, "examples/graph_example/taie.toml")
+    let config_path = example_dir.join("taie.toml");
+    let worker_manager = WorkerManager::from_config(50055, &config_path)
         .expect("Failed to load config");
 
     let (event_tx, event_rx) = mpsc::channel(64);

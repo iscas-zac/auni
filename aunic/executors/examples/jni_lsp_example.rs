@@ -16,12 +16,16 @@ use lsp_types::MessageType;
 #[derive(Clone)]
 struct HoverEntry {
     relation: String,
+    from_id: u64,
     from_name: String,
     from_type: String,
+    to_id: u64,
     to_name: String,
     to_type: String,
     from_file: String,
     from_line: i32,
+    to_file: String,
+    to_line: i32,
 }
 
 /// A symbol name span: covers only the identifier name (e.g., "add" in
@@ -83,9 +87,9 @@ impl HoverIndex {
             for (span, entries) in spans {
                 if span.contains(line, col) {
                     for entry in entries {
-                        let key = format!("{}|{}|{}|{}|{}",
-                            entry.from_type, entry.from_name, entry.relation,
-                            entry.to_type, entry.to_name);
+                        let key = format!("{}|{}|{}|{}|{}|{}|{}",
+                            entry.from_id, entry.from_type, entry.from_name, entry.relation,
+                            entry.to_id, entry.to_type, entry.to_name);
                         if !seen.contains(&key) {
                             seen.insert(key);
                             result.push(entry);
@@ -103,9 +107,11 @@ impl HoverIndex {
         if let Some(spans) = self.map.get(file) {
             for (span, entries) in spans {
                 for e in entries {
-                    out.push(format!("  span L{}:{}-L{}:{} [{}] {} --{}--> [{}] {}",
+                    out.push(format!("  span L{}:{}-L{}:{} [id={}] [{}] {} --{}--> [id={}] [{}] {} (from={}:{}, to={}:{})",
                         span.start_line, span.start_col, span.end_line, span.end_col,
-                        e.from_type, e.from_name, e.relation, e.to_type, e.to_name));
+                        e.from_id, e.from_type, e.from_name, e.relation,
+                        e.to_id, e.to_type, e.to_name,
+                        e.from_file, e.from_line, e.to_file, e.to_line));
                 }
             }
         }
@@ -122,12 +128,75 @@ impl HoverIndex {
                 log::info!(target: "jni_lsp_example", "  Span: L{}:{}-L{}:{} ({} entries)",
                     span.start_line, span.start_col, span.end_line, span.end_col, entries.len());
                 for e in entries {
-                    log::info!(target: "jni_lsp_example", "    Entry: [{}] {} --{}--> [{}] {} (from_file={}, from_line={})",
-                        e.from_type, e.from_name, e.relation, e.to_type, e.to_name, e.from_file, e.from_line);
+                    log::info!(target: "jni_lsp_example", "    Entry: [id={}] [{}] {} --{}--> [id={}] [{}] {} (from={}:{}, to={}:{})",
+                        e.from_id, e.from_type, e.from_name, e.relation,
+                        e.to_id, e.to_type, e.to_name,
+                        e.from_file, e.from_line, e.to_file, e.to_line);
                 }
             }
         }
         log::info!(target: "jni_lsp_example", "=== END HOVER INDEX DUMP ===");
+    }
+
+    /// Write the entire hover index to a file, including full graph details.
+    fn write_to_file(&self, path: &std::path::Path, graph: &aunic::graph::Graph) -> std::io::Result<()> {
+        let mut out = String::new();
+        
+        out.push_str("=== HOVER INDEX FULL DUMP ===\n");
+        out.push_str(&format!("Total files: {}\n\n", self.map.len()));
+        
+        for (file, spans) in &self.map {
+            out.push_str(&format!("File: {}\n", file));
+            for (span, entries) in spans {
+                out.push_str(&format!("  Span: L{}:{}-L{}:{} ({} entries)\n",
+                    span.start_line, span.start_col, span.end_line, span.end_col, entries.len()));
+                for e in entries {
+                    out.push_str(&format!("    Entry:\n"));
+                    out.push_str(&format!("      from_id: {}\n", e.from_id));
+                    out.push_str(&format!("      from_type: {}\n", e.from_type));
+                    out.push_str(&format!("      from_name: {}\n", e.from_name));
+                    out.push_str(&format!("      from_file: {}\n", e.from_file));
+                    out.push_str(&format!("      from_line: {}\n", e.from_line));
+                    out.push_str(&format!("      relation: {}\n", e.relation));
+                    out.push_str(&format!("      to_id: {}\n", e.to_id));
+                    out.push_str(&format!("      to_type: {}\n", e.to_type));
+                    out.push_str(&format!("      to_name: {}\n", e.to_name));
+                    out.push_str(&format!("      to_file: {}\n", e.to_file));
+                    out.push_str(&format!("      to_line: {}\n", e.to_line));
+                }
+            }
+            out.push('\n');
+        }
+        
+        out.push_str("\n=== ALL GRAPH NODES ===\n");
+        out.push_str(&format!("Total nodes: {}\n\n", graph.node_count()));
+        for node in graph.all_nodes() {
+            out.push_str(&format!("Node [id={}, type={:?}]:\n", node.id.0, node.node_type));
+            let short_name = short_node_name(&node);
+            if !short_name.is_empty() {
+                out.push_str(&format!("  name: {}\n", short_name));
+            }
+            for (key, value) in &node.attributes {
+                out.push_str(&format!("  {}: {}\n", key, value));
+            }
+            out.push('\n');
+        }
+        
+        out.push_str("\n=== ALL GRAPH EDGES ===\n");
+        out.push_str(&format!("Total edges: {}\n\n", graph.edge_count()));
+        for edge in graph.all_edges() {
+            let from_name = graph.get_node(edge.from).map(|n| short_node_name(&n)).unwrap_or_default();
+            let to_name = graph.get_node(edge.to).map(|n| short_node_name(&n)).unwrap_or_default();
+            out.push_str(&format!("Edge: {} (id={}) --{}--> {} (id={})\n", 
+                from_name, edge.from.0, edge.relation, to_name, edge.to.0));
+            out.push_str(&format!("  confidence: {:?}\n", edge.confidence));
+            for (key, value) in &edge.attributes {
+                out.push_str(&format!("  {}: {}\n", key, value));
+            }
+            out.push('\n');
+        }
+        
+        std::fs::write(path, out)
     }
 }
 
@@ -186,8 +255,9 @@ fn build_hover_index(graph: &aunic::graph::Graph) -> HoverIndex {
 
     let relevant_relations = [
         "calls", "jni_bridge", "data_flow", "flow_to", "points_to",
-        "parameter_to", "argument_to", "returns_to", "alias",
-        "field_access", "references", "use", "defined_at", "assigns", "bridge",
+        "parameter_to", "argument_to", "return_to", "alias",
+        "field_access", "references", "use", "defined_at", "assign_to", "bridge",
+        "ref", "dataflow",
     ];
 
     for edge in graph.all_edges() {
@@ -207,12 +277,18 @@ fn build_hover_index(graph: &aunic::graph::Graph) -> HoverIndex {
 
         let entry = HoverEntry {
             relation: rel.to_string(),
-            from_name: from_node.name.clone(),
+            from_id: from_node.id.0,
+            from_name: short_node_name(&from_node),
             from_type: from_node.node_type.as_str().to_string(),
-            to_name: to_node.name.clone(),
+            to_id: to_node.id.0,
+            to_name: short_node_name(&to_node),
             to_type: to_node.node_type.as_str().to_string(),
             from_file: from_node.attributes.get("source").cloned().unwrap_or_default(),
             from_line: from_node.attributes.get("start_line")
+                .and_then(|l| l.parse::<i32>().ok())
+                .unwrap_or(-1),
+            to_file: to_node.attributes.get("source").cloned().unwrap_or_default(),
+            to_line: to_node.attributes.get("start_line")
                 .and_then(|l| l.parse::<i32>().ok())
                 .unwrap_or(-1),
         };
@@ -236,7 +312,7 @@ fn build_hover_index(graph: &aunic::graph::Graph) -> HoverIndex {
 ///
 /// # Name span sources
 ///
-/// ## Java nodes (JavaCfgWorker.java)
+/// ## Java nodes (CfgWorker.java)
 /// - **Method nodes**: Have `name_start_line`, `name_start_column`,
 ///   `name_end_line`, `name_end_column` extracted from
 ///   `method.getName().getRange()`. This covers only the method name
@@ -298,7 +374,7 @@ fn extract_name_span(node: &aunic::graph::Node, file_cache: &HashMap<aunic::grap
     let start_line = node.attributes.get("start_line")
         .and_then(|l| l.parse::<u32>().ok())?;
     // NOTE: start_line is already 0-indexed. Both the Java analyzer
-    // (JavaCfgWorker.java:285,165-166: `range.begin.line - 1`) and the C
+    // (CfgWorker.java:838,840: `range.begin.line - 1`) and the C
     // analyzer (clang_worker.cpp:150-153: `instr.start.line -= 1`) convert
     // from the frontend's 1-indexed lines to 0-indexed before storing.
     let start_col = node.attributes.get("start_column")
@@ -314,20 +390,76 @@ fn extract_name_span(node: &aunic::graph::Node, file_cache: &HashMap<aunic::grap
     Some((file, NameSpan { start_line, start_col, end_line, end_col }))
 }
 
-/// Produce a short, human-readable name for a graph node.
-///
-/// Node names follow these conventions:
-/// - Method/function: `com.example.Class.method(params):ret` → `method`
-/// - Instruction:     `com.example.Class.method(params):ret__iN_kind` → `method.iN_kind`
-/// - Basic block:     `com.example.Class.method(params):ret__BBN_label` → `method.BBN_label`
-/// - CFG entry:       `com.example.Class.method(params):ret__cfg_entry` → `method.cfg_entry`
-/// - Parameter:       `com.example.Class.method(params):ret#N:type` → `method#N`
-/// - Unknown:         `println(?)` → `println`
-///
-/// The short name strips the package/class qualifier and the return type,
-/// keeping only the method name and any suffix that distinguishes the node
-/// within that method (instruction index, basic block label, parameter index).
-fn short_node_name(full: &str) -> String {
+fn short_node_name(node: &aunic::graph::Node) -> String {
+    let ntype = node.node_type.as_str();
+    
+    if ["parameter", "variable", "method", "function", "identifier", "instruction"].contains(&ntype) {
+        if !node.name.is_empty() {
+            if ntype == "identifier" {
+                if let Some(line) = node.attributes.get("start_line") {
+                    return format!("{}@L{}", node.name, line);
+                }
+            }
+            return node.name.clone();
+        }
+    }
+    
+    if ntype == "method" || ntype == "function" {
+        if let Some(signature) = node.attributes.get("signature") {
+            if let Some(start) = signature.rfind('.') {
+                if let Some(end) = signature.find('(') {
+                    return signature[start + 1..end].to_string();
+                }
+                return signature[start + 1..].to_string();
+            }
+        }
+    }
+    
+    if ntype == "instruction" {
+        if let Some(text) = node.attributes.get("text") {
+            let short_text = text.split('\n').next().unwrap_or(text);
+            if short_text.len() > 50 {
+                return format!("{}...", &short_text[..50]);
+            }
+            return short_text.to_string();
+        }
+        if let Some(line) = node.attributes.get("start_line") {
+            return format!("line:{}", line);
+        }
+    }
+    
+    if ntype == "basic_block" {
+        if let Some(label) = node.attributes.get("label") {
+            if !label.is_empty() {
+                return format!("bb:{}", label);
+            }
+        }
+        if let Some(line) = node.attributes.get("start_line") {
+            return format!("bb@line:{}", line);
+        }
+    }
+    
+    if ntype == "cfg_entry" {
+        if let Some(func) = node.attributes.get("function") {
+            let short_func = short_node_name_from_str(func);
+            return format!("{}_entry", short_func);
+        }
+    }
+    
+    if let Some(line) = node.attributes.get("start_line") {
+        return format!("line:{}", line);
+    }
+    
+    node.name.clone()
+}
+
+fn short_node_name_from_str(full: &str) -> String {
+    if let Some(start) = full.rfind('.') {
+        if let Some(end) = full.find('(') {
+            return full[start + 1..end].to_string();
+        }
+        return full[start + 1..].to_string();
+    }
     full.to_string()
 }
 
@@ -597,8 +729,8 @@ fn main() {
         for edge in graph.all_edges() {
             let from = graph.get_node(edge.from);
             let to = graph.get_node(edge.to);
-            let from_label = from.map(|n| format!("[{}] {}", n.node_type.as_str(), short_node_name(&n.name))).unwrap_or_default();
-            let to_label = to.map(|n| format!("[{}] {}", n.node_type.as_str(), short_node_name(&n.name))).unwrap_or_default();
+            let from_label = from.map(|n| format!("[{}] {}", n.node_type.as_str(), short_node_name(&n))).unwrap_or_default();
+            let to_label = to.map(|n| format!("[{}] {}", n.node_type.as_str(), short_node_name(&n))).unwrap_or_default();
             out.push_str(&format!("  {} --{}--> {}\n", from_label, edge.relation.as_str(), to_label));
         }
 
@@ -618,9 +750,11 @@ fn main() {
             let short_file = file.rsplit('/').next().unwrap_or(file);
             for (span, entries) in spans {
                 for e in entries {
-                    debug_out.push_str(&format!("  {} L{}:{}-L{}:{} [{}] {} --{}--> [{}] {}\n",
+                    debug_out.push_str(&format!("  {} L{}:{}-L{}:{} [id={}] [{}] {} --{}--> [id={}] [{}] {} (from={}:{}, to={}:{})\n",
                         short_file, span.start_line, span.start_col, span.end_line, span.end_col,
-                        e.from_type, e.from_name, e.relation, e.to_type, e.to_name));
+                        e.from_id, e.from_type, e.from_name, e.relation,
+                        e.to_id, e.to_type, e.to_name,
+                        e.from_file, e.from_line, e.to_file, e.to_line));
                 }
             }
         }
@@ -629,6 +763,20 @@ fn main() {
             .append(true)
             .open(&result_path)
             .and_then(|mut f| std::io::Write::write_all(&mut f, debug_out.as_bytes()));
+
+        // Write hover index to logs/ folder
+        let hover_index_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("examples")
+            .join("jni_lsp_example")
+            .join("logs")
+            .join("hover_index.txt");
+        if let Err(e) = std::fs::create_dir_all(hover_index_path.parent().unwrap()) {
+            log::error!(target: "jni_lsp_example", "Failed to create logs directory: {}", e);
+        } else if let Err(e) = debug_index.write_to_file(&hover_index_path, &graph) {
+            log::error!(target: "jni_lsp_example", "Failed to write hover index file: {}", e);
+        } else {
+            log::info!(target: "jni_lsp_example", "Hover index written to: {}", hover_index_path.display());
+        }
 
         // Drop orchestrator (its run() event loop is not started, so just drop)
         drop(orchestrator);

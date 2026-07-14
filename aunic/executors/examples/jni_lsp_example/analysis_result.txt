@@ -1,95 +1,101 @@
 === JNI LSP Analysis Results ===
-gRPC port: 50070
+gRPC port: 50071
 Total: +0 nodes, +1 edges
-Graph: 16 nodes, 31 edges
+Graph: 29 nodes, 24 edges
 JNI bridge edges: 1
-  com.example.jni.NativeCalculator.add(int,int):int --jni_bridge--> Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint
+  add --jni_bridge--> Java_com_example_jni_NativeCalculator_add
 
 All nodes:
-  [cfg_entry] 1000004 (source: (unknown), span:-)
-  [instruction] 3 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L18:8-L18:29)
-  [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c, span:L2:0-L4:1, namespan:L2:23-L2:64)
-  [parameter] 1000003 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:-)
-  [basic_block] 1 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L10:8-L10:33)
-  [instruction] 2 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L18:18-L18:29)
-  [parameter] 1000001 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:-)
-  [function] println(?) (source: (unknown), span:-, namespan:-)
-  [parameter] 1000002 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c, span:-)
-  [variable] 1000005 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L10:15-L10:18)
-  [parameter] 1000000 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:-)
-  [basic_block] 0 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L10:21-L10:33)
-  [method] com.example.jni.NativeCalculator.main(String[]):void (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L9:4-L20:5, namespan:L9:23-L9:27)
-  [variable] 1000006 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L18:12-L18:15)
-  [instruction] 4 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L19:8-L19:31)
-  [method] com.example.jni.NativeCalculator.add(int,int):int (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L7:4-L7:47, namespan:L7:29-L7:32)
+  [parameter] a (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c, span:-)
+  [literal] 10 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L18:22-L18:24)
+  [variable] obj (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L10:15-L10:18)
+  [identifier] obj (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L10:15-L10:18)
+  [function] com.example.jni.NativeCalculator.add(?,?):? (source: (unknown), span:-, namespan:-)
+  [instruction] new (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L10:21-L10:33)
+  [heap_object] 1000010 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L10:21-L10:33)
+  [instruction] call (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L18:18-L18:29)
+  [basic_block] 7 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c, span:-)
+  [literal] 20 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L18:26-L18:28)
+  [function] Java_com_example_jni_NativeCalculator_add (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c, span:L2:0-L4:1, namespan:L2:23-L2:64)
+  [parameter] obj (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c, span:-)
+  [instruction] 8 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c, span:L3:4-L3:16)
+  [basic_block] 9 (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c, span:-)
+  [parameter] args (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L9:28-L9:41)
+  [parameter] b (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c, span:-)
+  [identifier] sum (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L18:12-L18:15)
+  [instruction] assign (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L10:15-L10:33)
+  [function] main (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L9:4-L20:5, namespan:-)
+  [instruction] assign (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L18:12-L18:29)
+  [variable] sum (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L18:12-L18:15)
+  [parameter] a (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L7:33-L7:38)
+  [parameter] b (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L7:40-L7:45)
+  [function] add (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L7:4-L7:47, namespan:-)
+  [identifier] sum (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L19:27-L19:30)
+  [parameter] env (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c, span:-)
+  [function] com.example.jni.NativeCalculator.println(?):? (source: (unknown), span:-, namespan:-)
+  [cfg_entry] 6 (source: (unknown), span:-)
+  [instruction] call (source: /home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java, span:L19:8-L19:31)
 
 All edges:
-  [parameter] 1000003 --contains--> [basic_block] 0
-  [basic_block] 1 --assigns--> [basic_block] 1
-  [method] com.example.jni.NativeCalculator.add(int,int):int --returns_to--> [instruction] 3
-  [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> [parameter] 1000001
-  [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [method] com.example.jni.NativeCalculator.add(int,int):int
-  [basic_block] 0 --contains--> [basic_block] 1
-  [basic_block] 0 --contains--> [instruction] 2
-  [instruction] 4 --calls--> [function] println(?)
-  [method] com.example.jni.NativeCalculator.add(int,int):int --contains--> [parameter] 1000000
-  [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> [parameter] 1000003
-  [instruction] 2 --calls--> [method] com.example.jni.NativeCalculator.add(int,int):int
-  [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> [cfg_entry] 1000004
-  [instruction] 4 --use--> [instruction] 4
-  [instruction] 3 --assigns--> [instruction] 3
-  [parameter] 1000000 --contains--> [basic_block] 1
-  [basic_block] 0 --contains--> [instruction] 4
-  [variable] 1000006 --defined_at--> [instruction] 3
-  [method] com.example.jni.NativeCalculator.add(int,int):int --jni_bridge--> [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint
-  [method] com.example.jni.NativeCalculator.main(String[]):void --parameter_to--> [cfg_entry] 1000004
-  [instruction] 4 --argument_to--> [function] println(?)
-  [basic_block] 0 --points_to--> [basic_block] 0
-  [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [function] println(?)
-  [basic_block] 0 --contains--> [basic_block] 0
-  [parameter] 1000000 --contains--> [basic_block] 0
-  [variable] 1000005 --defined_at--> [basic_block] 1
-  [method] com.example.jni.NativeCalculator.add(int,int):int --parameter_to--> [parameter] 1000002
-  [method] com.example.jni.NativeCalculator.main(String[]):void --contains--> [parameter] 1000003
-  [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> [parameter] 1000002
-  [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --contains--> [parameter] 1000000
-  [method] com.example.jni.NativeCalculator.add(int,int):int --parameter_to--> [parameter] 1000001
-  [basic_block] 0 --contains--> [instruction] 3
+  [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [parameter] env
+  [function] add --jni_bridge--> [function] Java_com_example_jni_NativeCalculator_add
+  [literal] line:18 --argument_to--> [function] com.example.jni.NativeCalculator.add(?,?):?
+  [function] Java_com_example_jni_NativeCalculator_add --contains--> [basic_block] bb:after_return
+  [function] Java_com_example_jni_NativeCalculator_add --contains--> [basic_block] bb:entry
+  [literal] line:18 --argument_to--> [function] com.example.jni.NativeCalculator.add(?,?):?
+  [instruction] call --calls--> [function] com.example.jni.NativeCalculator.add(?,?):?
+  [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [parameter] a
+  [function] Java_com_example_jni_NativeCalculator_add --contains--> [function] Java_com_example_jni_NativeCalculator_add
+  [function] add --parameter_to--> [parameter] a
+  [identifier] sum@L19 --dataflow--> [identifier] sum@L18
+  [instruction] assign --assign_to--> [identifier] sum@L18
+  [identifier] obj@L10 --ref--> [variable] obj
+  [function] add --parameter_to--> [parameter] b
+  [instruction] call --calls--> [function] com.example.jni.NativeCalculator.println(?):?
+  [instruction] assign --assign_to--> [identifier] obj@L10
+  [identifier] sum@L19 --ref--> [variable] sum
+  [identifier] sum@L18 --ref--> [variable] sum
+  [identifier] sum@L19 --argument_to--> [function] com.example.jni.NativeCalculator.println(?):?
+  [function] main --parameter_to--> [parameter] args
+  [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [parameter] obj
+  [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [parameter] b
+  [instruction] new --points_to--> [heap_object] line:10
+  [basic_block] bb:entry --contains--> [instruction] 8
 
 === Hover Index (debug) ===
 Total file entries: 2
-  NativeCalculator.java L10:8-L10:33 [basic_block] 1 --assigns--> [basic_block] 1
-  NativeCalculator.java L10:8-L10:33 [basic_block] 1 --assigns--> [basic_block] 1
-  NativeCalculator.java L7:29-L7:32 [method] com.example.jni.NativeCalculator.add(int,int):int --returns_to--> [instruction] 3
-  NativeCalculator.java L18:8-L18:29 [method] com.example.jni.NativeCalculator.add(int,int):int --returns_to--> [instruction] 3
-  NativeCalculator.java L7:44-L7:45 [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> [parameter] 1000001
-  NativeCalculator.java L9:23-L9:27 [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [method] com.example.jni.NativeCalculator.add(int,int):int
-  NativeCalculator.java L7:29-L7:32 [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [method] com.example.jni.NativeCalculator.add(int,int):int
-  NativeCalculator.java L19:8-L19:31 [instruction] 4 --calls--> [function] println(?)
-  NativeCalculator.java L9:37-L9:41 [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> [parameter] 1000003
-  NativeCalculator.java L18:18-L18:29 [instruction] 2 --calls--> [method] com.example.jni.NativeCalculator.add(int,int):int
-  NativeCalculator.java L7:29-L7:32 [instruction] 2 --calls--> [method] com.example.jni.NativeCalculator.add(int,int):int
-  NativeCalculator.java L19:8-L19:31 [instruction] 4 --use--> [instruction] 4
-  NativeCalculator.java L19:8-L19:31 [instruction] 4 --use--> [instruction] 4
-  NativeCalculator.java L18:8-L18:29 [instruction] 3 --assigns--> [instruction] 3
-  NativeCalculator.java L18:8-L18:29 [instruction] 3 --assigns--> [instruction] 3
-  NativeCalculator.java L18:12-L18:15 [variable] 1000006 --defined_at--> [instruction] 3
-  NativeCalculator.java L18:8-L18:29 [variable] 1000006 --defined_at--> [instruction] 3
-  NativeCalculator.java L7:29-L7:32 [method] com.example.jni.NativeCalculator.add(int,int):int --jni_bridge--> [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint
-  NativeCalculator.java L9:23-L9:27 [method] com.example.jni.NativeCalculator.main(String[]):void --parameter_to--> [cfg_entry] 1000004
-  NativeCalculator.java L19:8-L19:31 [instruction] 4 --argument_to--> [function] println(?)
-  NativeCalculator.java L10:21-L10:33 [basic_block] 0 --points_to--> [basic_block] 0
-  NativeCalculator.java L10:21-L10:33 [basic_block] 0 --points_to--> [basic_block] 0
-  NativeCalculator.java L9:23-L9:27 [method] com.example.jni.NativeCalculator.main(String[]):void --calls--> [function] println(?)
-  NativeCalculator.java L10:15-L10:18 [variable] 1000005 --defined_at--> [basic_block] 1
-  NativeCalculator.java L10:8-L10:33 [variable] 1000005 --defined_at--> [basic_block] 1
-  NativeCalculator.java L7:29-L7:32 [method] com.example.jni.NativeCalculator.add(int,int):int --parameter_to--> [parameter] 1000002
-  NativeCalculator.java L7:29-L7:32 [method] com.example.jni.NativeCalculator.add(int,int):int --parameter_to--> [parameter] 1000001
-  NativeCalculator.java L7:44-L7:45 [method] com.example.jni.NativeCalculator.add(int,int):int --parameter_to--> [parameter] 1000001
-  nativecalc.c L2:23-L2:64 [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> [parameter] 1000001
-  nativecalc.c L2:23-L2:64 [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> [parameter] 1000003
-  nativecalc.c L2:23-L2:64 [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> [cfg_entry] 1000004
-  nativecalc.c L2:23-L2:64 [method] com.example.jni.NativeCalculator.add(int,int):int --jni_bridge--> [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint
-  nativecalc.c L2:96-L2:97 [method] com.example.jni.NativeCalculator.add(int,int):int --parameter_to--> [parameter] 1000002
-  nativecalc.c L2:23-L2:64 [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> [parameter] 1000002
-  nativecalc.c L2:96-L2:97 [function] Java_com_example_jni_NativeCalculator_add(JNIEnv *,jobject,jint,jint):jint --parameter_to--> [parameter] 1000002
+  nativecalc.c L2:23-L2:64 [id=1] [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [id=2] [parameter] env (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:2, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:-1)
+  nativecalc.c L2:73-L2:76 [id=1] [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [id=2] [parameter] env (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:2, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:-1)
+  nativecalc.c L2:23-L2:64 [id=10] [function] add --jni_bridge--> [id=1] [function] Java_com_example_jni_NativeCalculator_add (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:7, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:2)
+  nativecalc.c L2:23-L2:64 [id=1] [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [id=4] [parameter] a (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:2, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:-1)
+  nativecalc.c L2:96-L2:97 [id=1] [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [id=4] [parameter] a (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:2, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:-1)
+  nativecalc.c L2:23-L2:64 [id=1] [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [id=3] [parameter] obj (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:2, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:-1)
+  nativecalc.c L2:86-L2:89 [id=1] [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [id=3] [parameter] obj (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:2, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:-1)
+  nativecalc.c L2:23-L2:64 [id=1] [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [id=5] [parameter] b (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:2, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:-1)
+  nativecalc.c L2:104-L2:105 [id=1] [function] Java_com_example_jni_NativeCalculator_add --parameter_to--> [id=5] [parameter] b (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:2, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:-1)
+  NativeCalculator.java L7:4-L7:47 [id=10] [function] add --jni_bridge--> [id=1] [function] Java_com_example_jni_NativeCalculator_add (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:7, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/c-src/nativecalc.c:2)
+  NativeCalculator.java L18:26-L18:28 [id=26] [literal] line:18 --argument_to--> [id=24] [function] com.example.jni.NativeCalculator.add(?,?):? (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18, to=:-1)
+  NativeCalculator.java L18:22-L18:24 [id=25] [literal] line:18 --argument_to--> [id=24] [function] com.example.jni.NativeCalculator.add(?,?):? (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18, to=:-1)
+  NativeCalculator.java L18:18-L18:29 [id=23] [instruction] call --calls--> [id=24] [function] com.example.jni.NativeCalculator.add(?,?):? (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18, to=:-1)
+  NativeCalculator.java L7:4-L7:47 [id=10] [function] add --parameter_to--> [id=11] [parameter] a (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:7, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:7)
+  NativeCalculator.java L7:33-L7:38 [id=10] [function] add --parameter_to--> [id=11] [parameter] a (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:7, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:7)
+  NativeCalculator.java L19:27-L19:30 [id=29] [identifier] sum@L19 --dataflow--> [id=21] [identifier] sum@L18 (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:19, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18)
+  NativeCalculator.java L18:12-L18:15 [id=29] [identifier] sum@L19 --dataflow--> [id=21] [identifier] sum@L18 (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:19, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18)
+  NativeCalculator.java L18:12-L18:29 [id=22] [instruction] assign --assign_to--> [id=21] [identifier] sum@L18 (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18)
+  NativeCalculator.java L18:12-L18:15 [id=22] [instruction] assign --assign_to--> [id=21] [identifier] sum@L18 (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18)
+  NativeCalculator.java L10:15-L10:18 [id=16] [identifier] obj@L10 --ref--> [id=15] [variable] obj (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10)
+  NativeCalculator.java L10:15-L10:18 [id=16] [identifier] obj@L10 --ref--> [id=15] [variable] obj (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10)
+  NativeCalculator.java L7:4-L7:47 [id=10] [function] add --parameter_to--> [id=12] [parameter] b (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:7, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:7)
+  NativeCalculator.java L7:40-L7:45 [id=10] [function] add --parameter_to--> [id=12] [parameter] b (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:7, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:7)
+  NativeCalculator.java L19:8-L19:31 [id=27] [instruction] call --calls--> [id=28] [function] com.example.jni.NativeCalculator.println(?):? (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:19, to=:-1)
+  NativeCalculator.java L10:15-L10:33 [id=17] [instruction] assign --assign_to--> [id=16] [identifier] obj@L10 (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10)
+  NativeCalculator.java L10:15-L10:18 [id=17] [instruction] assign --assign_to--> [id=16] [identifier] obj@L10 (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10)
+  NativeCalculator.java L19:27-L19:30 [id=29] [identifier] sum@L19 --ref--> [id=20] [variable] sum (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:19, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18)
+  NativeCalculator.java L18:12-L18:15 [id=29] [identifier] sum@L19 --ref--> [id=20] [variable] sum (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:19, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18)
+  NativeCalculator.java L18:12-L18:15 [id=21] [identifier] sum@L18 --ref--> [id=20] [variable] sum (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18)
+  NativeCalculator.java L18:12-L18:15 [id=21] [identifier] sum@L18 --ref--> [id=20] [variable] sum (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:18)
+  NativeCalculator.java L19:27-L19:30 [id=29] [identifier] sum@L19 --argument_to--> [id=28] [function] com.example.jni.NativeCalculator.println(?):? (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:19, to=:-1)
+  NativeCalculator.java L9:4-L20:5 [id=13] [function] main --parameter_to--> [id=14] [parameter] args (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:9, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:9)
+  NativeCalculator.java L9:28-L9:41 [id=13] [function] main --parameter_to--> [id=14] [parameter] args (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:9, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:9)
+  NativeCalculator.java L10:21-L10:33 [id=18] [instruction] new --points_to--> [id=19] [heap_object] line:10 (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10)
+  NativeCalculator.java L10:21-L10:33 [id=18] [instruction] new --points_to--> [id=19] [heap_object] line:10 (from=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10, to=/home/zhangchi/auni/auni_pixi/aunic/executors/examples/jni_lsp_example/java-src/com/example/jni/NativeCalculator.java:10)

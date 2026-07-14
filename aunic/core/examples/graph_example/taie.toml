@@ -2,8 +2,7 @@
 name = "taie"
 version = "0.5.4"
 executable = "java"
-args = ["-cp", "examples/graph_example/taie-worker/build/libs/taie-worker-1.0.0.jar:/home/zhangchi/auni/auni_pixi/auni-java/target/aunic-java-0.1.0.jar:/home/zhangchi/auni/auni_pixi/auni-java/target/lib/*:/home/zhangchi/auni/auni_pixi/Tai-e/build/tai-e-all-0.5.4-SNAPSHOT.jar", "com.example.taie.TaieWorker"]
-working_directory = "."
+args = ["-cp", "taie-worker/build/libs/taie-worker-1.0.0.jar:/home/zhangchi/auni/auni_pixi/auni-java/target/aunic-java-0.1.0.jar:/home/zhangchi/auni/auni_pixi/auni-java/target/lib/*:/home/zhangchi/auni/auni_pixi/Tai-e/build/tai-e-all-0.5.4-SNAPSHOT.jar", "com.example.taie.TaieWorker"]
 stop_method = "graceful"
 port_string = "--port={}"
 

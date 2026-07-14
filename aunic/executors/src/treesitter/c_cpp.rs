@@ -183,24 +183,29 @@ impl CppSourceAnalyzer {
         let mut nodes = Vec::new();
         let mut edges = Vec::new();
 
+        let mut next_id: i64 = 0;
+
         for func in functions {
+            let func_id = next_id;
+            next_id += 1;
             let mut node_attrs = HashMap::new();
             node_attrs.insert("tool".to_string(), tool.to_string());
             node_attrs.insert("return_type".to_string(), func.return_type.clone());
 
             nodes.push(FragmentNode {
-                id: func.signature.clone(),
+                id: func_id,
                 node_type: "function".to_string(),
                 attributes: node_attrs,
             });
 
-            for (idx, param) in func.parameters.iter().enumerate() {
-                let param_id = format!("{}#{}:{}", func.signature, idx, param.param_type);
+            for (_idx, _param) in func.parameters.iter().enumerate() {
+                let param_id = next_id;
+                next_id += 1;
                 let mut param_attrs = HashMap::new();
                 param_attrs.insert("tool".to_string(), tool.to_string());
 
                 nodes.push(FragmentNode {
-                    id: param_id.clone(),
+                    id: param_id,
                     node_type: "parameter".to_string(),
                     attributes: param_attrs,
                 });
@@ -209,7 +214,7 @@ impl CppSourceAnalyzer {
                 edge_attrs.insert("tool".to_string(), tool.to_string());
 
                 edges.push(FragmentEdge {
-                    from: func.signature.clone(),
+                    from: func_id,
                     to: param_id,
                     relation: "parameter_to".to_string(),
                     confidence: "accurate".to_string(),
@@ -217,13 +222,26 @@ impl CppSourceAnalyzer {
                 });
             }
 
-            for called_name in &func.calls {
+            for _called_name in &func.calls {
+                let called_id = next_id;
+                next_id += 1;
                 let mut call_attrs = HashMap::new();
                 call_attrs.insert("tool".to_string(), tool.to_string());
 
+                nodes.push(FragmentNode {
+                    id: called_id,
+                    node_type: "function".to_string(),
+                    attributes: {
+                        let mut a = HashMap::new();
+                        a.insert("name".to_string(), _called_name.clone());
+                        a.insert("accuracy".to_string(), "may".to_string());
+                        a
+                    },
+                });
+
                 edges.push(FragmentEdge {
-                    from: func.signature.clone(),
-                    to: called_name.clone(),
+                    from: func_id,
+                    to: called_id,
                     relation: "calls".to_string(),
                     confidence: "may".to_string(),
                     attributes: call_attrs,

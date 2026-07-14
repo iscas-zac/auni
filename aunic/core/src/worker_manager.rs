@@ -166,7 +166,12 @@ impl WorkerManager {
         use std::fs::File;
         use std::io::Read;
 
-        let mut file = File::open(&path)
+        let path = path.as_ref();
+        let config_dir = path.parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+
+        let mut file = File::open(path)
             .map_err(|e| format!("Failed to open config file: {}", e))?;
         let mut content = String::new();
         file.read_to_string(&mut content)
@@ -175,9 +180,12 @@ impl WorkerManager {
         let config: Config = toml::from_str(&content)
             .map_err(|e| format!("Failed to parse config file: {}", e))?;
 
-        for (tool_name, tool_config) in config.tools {
-            log::info!(target: "aunic::worker_manager", "Loaded tool '{}' (mode={:?}) with {} interactions, {} tasks",
-                tool_name, tool_config.mode, tool_config.interactions.len(), tool_config.tasks.len());
+        for (tool_name, mut tool_config) in config.tools {
+            if tool_config.working_directory.is_empty() {
+                tool_config.working_directory = config_dir.to_string_lossy().to_string();
+            }
+            log::info!(target: "aunic::worker_manager", "Loaded tool '{}' (mode={:?}) with {} interactions, {} tasks, working_dir={}",
+                tool_name, tool_config.mode, tool_config.interactions.len(), tool_config.tasks.len(), tool_config.working_directory);
             self.tool_registry.insert(tool_name, tool_config);
         }
 
@@ -240,6 +248,10 @@ impl WorkerManager {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+
+        if !config.working_directory.is_empty() {
+            command.current_dir(&config.working_directory);
+        }
 
         let mut child = command.spawn()
             .map_err(|e| format!("Failed to spawn worker: {}", e))?;
